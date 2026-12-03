@@ -11,10 +11,10 @@
 
 /** Chinese copy. The key set that defines the contract. */
 export const zh = {
-  'card.title': '豆包连接',
-  'card.subtitle': '浏览器扫码登录一次，之后纯 HTTP 调用，不依赖豆包客户端。',
+  'card.title': '豆包 Pro（账户池）',
+  'card.subtitle': '多账号账户池 + 额度不足自动换号。浏览器扫码登录，数据存 $DSH_HOME。',
 
-  'card.navLabel': '豆包',
+  'card.navLabel': '豆包 Pro',
   'quota.plan': '套餐',
   'quota.package': '套餐积分',
   'quota.available': '可用额度',
@@ -124,9 +124,9 @@ export type DoubaoCardKey = keyof typeof zh
 
 /** English copy, typed to the Chinese key set. */
 export const en: Record<DoubaoCardKey, string> = {
-  'card.navLabel': 'Doubao',
-  'card.title': 'Doubao connection',
-  'card.subtitle': 'One QR sign-in in a browser window, then plain HTTP; no Doubao app required.',
+  'card.navLabel': 'Doubao Pro',
+  'card.title': 'Doubao Pro (Account pool)',
+  'card.subtitle': 'Multi-account pool with failover on exhausted quota. Browser QR sign-in; data under $DSH_HOME.',
 
   'quota.plan': 'Plan',
   'quota.package': 'Package credits',

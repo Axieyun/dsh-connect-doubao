@@ -1,23 +1,27 @@
 /**
- * The account-pool block inside the Doubao card.
+ * The account-pool block inside the Doubao Pro card.
  *
- * Lists the accounts this machine knows about, shows which is active and why
- * any other is excluded, and offers the pool controls: switch to an account,
- * go back to automatic, add an account slot (which starts a QR login in a fresh
- * browser profile), and remove one.
+ * 参考：dsh-connect-workbuddy 的 `client/AccountPool.tsx` 视觉语言 ——
+ *   标题 +「当前服务账号」徽章、模式开关、grid 表格（账号/状态/冷却/操作）、
+ *   当前账号行高亮（左侧色条 + 背景 + inset 阴影）、状态色点。
  *
- * SECURITY: this component renders only the allow-listed fields of
- * `DoubaoPoolView` — account id (opaque local string), display name, and a
- * truncated probe message. Never a cookie, token, email or phone.
+ * 与 workbuddy 的差异：豆包没有「积分余额 / 签到 / 倍率」这几列，所以表格只有
+ * 四列：账号 / 状态 / 冷却 / 操作。状态来自 probe outcome，冷却来自 retryAtMs。
+ *
+ * SECURITY: 只渲染 `DoubaoPoolView` 的 allow-list 字段 —— 账号 id（本地不透明串）、
+ *   显示名、截断后的 probe 消息。绝不含 cookie / token / 邮箱 / 手机号。
  *
  * @module dsh-connect-doubao/client-pool
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
-import { DOUBAO_POOL_PATH, type DoubaoPoolView } from './contract.ts'
+import { DOUBAO_POOL_PATH, type DoubaoPoolView, type DoubaoPoolAccountView } from './contract.ts'
 
 /** Header every write carries — see the host route. */
 const WRITE_HEADERS = { 'x-dsh-doubao-write': '1' } as const
+
+/** How often the pool is re-read while the card is on screen. */
+const POLL_INTERVAL_MS = 15_000
 
 async function fetchPool(signal?: AbortSignal): Promise<DoubaoPoolView | null> {
   try {
@@ -49,16 +53,18 @@ async function postPool(action: unknown, extra: Record<string, unknown> = {}): P
   }
 }
 
-/** Format a recovery countdown as a compact label. */
-function formatRecovery(ms: number): string {
+/** 冷却剩余时间，紧凑格式。 */
+function formatRecovery(ms: number | null): string {
+  if (ms === null) return '—'
   if (ms <= 0) return '即将恢复'
   const minutes = Math.ceil(ms / 60_000)
-  if (minutes < 60) return `${minutes} 分钟`
-  const hours = Math.round(minutes / 60)
-  return `${hours} 小时`
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest === 0 ? `${hours}h` : `${hours}h${rest}m`
 }
 
-/** Human label for an exclusion reason. */
+/** 排除原因的短标签。 */
 function exclusionLabel(reason: string): string {
   switch (reason) {
     case 'rate-limited': return '风控滑块'
@@ -68,6 +74,16 @@ function exclusionLabel(reason: string): string {
     case 'upstream': return '上游错误'
     default: return reason
   }
+}
+
+/** 状态色点 + 文案。 */
+function statusOf(account: DoubaoPoolAccountView): { tone: string; text: string } {
+  if (account.excludedBy !== null) {
+    return { tone: account.excludedBy === 'session-dead' ? 'err' : 'warn', text: exclusionLabel(account.excludedBy) }
+  }
+  if (account.outcome === null) return { tone: 'idle', text: '未测试' }
+  if (account.outcome === 'ok') return { tone: 'ok', text: '可用' }
+  return { tone: 'ok', text: '可用' }
 }
 
 export function DoubaoPoolCard(): ReactElement | null {
@@ -83,7 +99,7 @@ export function DoubaoPoolCard(): ReactElement | null {
   useEffect(() => {
     const controller = new AbortController()
     void reload(controller.signal)
-    const timer = setInterval(() => { void reload() }, 15_000)
+    const timer = setInterval(() => { void reload() }, POLL_INTERVAL_MS)
     return () => { controller.abort(); clearInterval(timer) }
   }, [reload])
 
@@ -93,71 +109,117 @@ export function DoubaoPoolCard(): ReactElement | null {
     const next = await fn()
     setBusy(false)
     if (next !== null) setView(next)
-    else setError('账户池操作失败（可能是写请求被拒）')
+    else setError('操作失败（写请求被拒或主机未响应）')
   }, [])
 
-  if (view === null) {
-    return <div className="dbq-pool dbq-pool-empty">账户池加载中…</div>
-  }
+  const current = view?.accounts.find(a => a.active)
+  const autoMode = view?.activeAccountId === null
 
   return (
     <div className="dbq-pool">
+      {/* ---- 头部：标题 + 谁在服务 ---- */}
       <div className="dbq-pool-head">
-        <span className="dbq-pool-title">账户池</span>
-        <span className="dbq-pool-count">{view.accounts.length} 个账号</span>
+        <h3 className="dbq-pool-title">账户池</h3>
+        {current !== undefined && (
+          <span className="dbq-pool-current-badge">
+            当前服务：{current.accountName}
+          </span>
+        )}
+        {autoMode && view !== null && view.accounts.length > 0 && (
+          <span className="dbq-pool-current-badge dbq-pool-badge-auto">自动选号中</span>
+        )}
       </div>
 
-      {view.accounts.length === 0 ? (
+      {/* ---- 模式条 ---- */}
+      <div className="dbq-pool-modebar">
+        <label className="dbq-pool-mode">
+          <input
+            type="checkbox"
+            checked={!autoMode}
+            disabled={busy || view === null || view.accounts.length === 0}
+            onChange={event => {
+              void act(() => event.currentTarget.checked
+                ? postPool('select', { accountId: current?.id })
+                : postPool('auto'))
+            }}
+          />
+          <span>手动指定账号</span>
+        </label>
+        <span className="dbq-pool-mode-hint">
+          {autoMode ? '自动：额度用尽时换下一个可用号' : '手动：固定用所选账号，不自动换号'}
+        </span>
+      </div>
+
+      {/* ---- 空态 ---- */}
+      {view !== null && view.accounts.length === 0 && (
         <div className="dbq-pool-empty">
-          还没有账号。点「添加账号」扫码登录第一个豆包账号。
+          还没有账号。点下方「添加账号」，扫码登录第一个豆包账号。
         </div>
-      ) : (
-        <ul className="dbq-pool-list">
-          {view.accounts.map(account => (
-            <li
-              key={account.id}
-              className={`dbq-pool-row${account.active ? ' dbq-pool-row-active' : ''}`}
-            >
-              <div className="dbq-pool-row-main">
-                <span className="dbq-pool-name">
-                  {account.accountName}
-                  {account.default ? '（默认）' : ''}
-                  {account.active ? ' ●' : ''}
-                </span>
-                <span className="dbq-pool-status">
-                  {account.excludedBy !== null
-                    ? `${exclusionLabel(account.excludedBy)}${account.recoversInMs !== null ? ` · ${formatRecovery(account.recoversInMs)}` : ''}`
-                    : account.outcome === 'ok' ? '可用' : '未测试'}
-                </span>
-              </div>
-              <div className="dbq-pool-row-actions">
-                {!account.active && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => { void act(() => postPool('select', { accountId: account.id })) }}
-                  >
-                    选用
-                  </button>
-                )}
-                {!account.default && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => { void act(() => postPool('remove', { accountId: account.id })) }}
-                  >
-                    移除
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
       )}
 
-      <div className="dbq-pool-controls">
+      {/* ---- 表格 ---- */}
+      {view !== null && view.accounts.length > 0 && (
+        <div className="dbq-pool-table">
+          <div className="dbq-pool-thead">
+            <span className="dbq-pool-col-account">账号</span>
+            <span className="dbq-pool-col-status">状态</span>
+            <span className="dbq-pool-col-cool">冷却</span>
+            <span className="dbq-pool-col-actions">操作</span>
+          </div>
+          {view.accounts.map(account => {
+            const status = statusOf(account)
+            return (
+              <div
+                key={account.id}
+                className={`dbq-pool-row${account.active ? ' dbq-pool-row-current' : ''}`}
+              >
+                <span className="dbq-pool-col-account">
+                  <span className="dbq-pool-account-name">{account.accountName}</span>
+                  {account.default && <span className="dbq-pool-tag">默认</span>}
+                  {account.active && <span className="dbq-pool-tag dbq-pool-tag-current">服务中</span>}
+                </span>
+                <span className="dbq-pool-col-status">
+                  <span className={`dbq-pool-dot dbq-pool-dot-${status.tone}`} />
+                  <span className="dbq-pool-status-text">{status.text}</span>
+                  {account.message !== null && account.excludedBy !== null && (
+                    <span className="dbq-pool-status-detail" title={account.message}>
+                      {account.message.slice(0, 40)}
+                    </span>
+                  )}
+                </span>
+                <span className="dbq-pool-col-cool">{formatRecovery(account.recoversInMs)}</span>
+                <span className="dbq-pool-col-actions">
+                  {!account.active && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => { void act(() => postPool('select', { accountId: account.id })) }}
+                    >
+                      选用
+                    </button>
+                  )}
+                  {!account.default && (
+                    <button
+                      type="button"
+                      className="dbq-pool-btn-danger"
+                      disabled={busy}
+                      onClick={() => { void act(() => postPool('remove', { accountId: account.id })) }}
+                    >
+                      移除
+                    </button>
+                  )}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* ---- 底部操作 ---- */}
+      <div className="dbq-pool-actions">
         <button
           type="button"
+          className="dbq-pool-btn-primary"
           disabled={busy}
           onClick={() => { void act(() => postPool('add')) }}
         >
@@ -165,10 +227,10 @@ export function DoubaoPoolCard(): ReactElement | null {
         </button>
         <button
           type="button"
-          disabled={busy || view.activeAccountId === null}
+          disabled={busy || autoMode}
           onClick={() => { void act(() => postPool('auto')) }}
         >
-          自动选号
+          恢复自动选号
         </button>
       </div>
 

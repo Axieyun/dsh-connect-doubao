@@ -347,34 +347,112 @@ export const DOUBAO_CARD_CSS = `
   padding-top: 6px;
 }
 
-/* ---- account pool --------------------------------------------- */
-.dbq-pool { display: flex; flex-direction: column; gap: 10px; }
-.dbq-pool-head { display: flex; align-items: baseline; justify-content: space-between; }
-.dbq-pool-title { font-size: 13px; font-weight: 600; color: #e8eaed; }
-.dbq-pool-count { font-size: 11px; color: #9aa0a6; }
-.dbq-pool-empty { font-size: 12px; color: #9aa0a6; }
-.dbq-pool-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.dbq-pool-row {
-  display: flex; align-items: center; justify-content: space-between;
+/* ---- account pool（对标 workbuddy 的表格布局）-------------------- */
+.dbq-pool { display: flex; flex-direction: column; gap: 12px; }
+
+/* 头部：标题 + 当前服务账号徽章（右对齐） */
+.dbq-pool-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dbq-pool-title { margin: 0; font-size: 15px; font-weight: 600; color: #e8eaed; }
+.dbq-pool-current-badge {
+  margin-left: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 16px;
+  color: #a8c7ff; background: rgba(74, 158, 255, .14);
+  border: 1px solid rgba(74, 158, 255, .32); white-space: nowrap;
+}
+.dbq-pool-badge-auto { color: #9aa0a6; background: rgba(255,255,255,.05); border-color: #333943; }
+
+/* 模式条：手动/自动切换 */
+.dbq-pool-modebar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 8px 10px; border: 1px solid #262b33; border-radius: 8px;
   background: rgba(255, 255, 255, .02);
 }
-.dbq-pool-row-active { border-color: #4a9eff; background: rgba(74, 158, 255, .08); }
-.dbq-pool-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dbq-pool-name { font-size: 12px; font-weight: 600; color: #e8eaed; }
-.dbq-pool-status { font-size: 11px; color: #9aa0a6; }
-.dbq-pool-row-actions { display: flex; gap: 6px; flex-shrink: 0; }
-.dbq-pool-row-actions button, .dbq-pool-controls button {
-  font-size: 11px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
-  border: 1px solid #3a3f47; background: #20242b; color: #e8eaed;
+.dbq-pool-mode { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #e8eaed; cursor: pointer; }
+.dbq-pool-mode input { width: 14px; height: 14px; accent-color: #4a9eff; cursor: pointer; }
+.dbq-pool-mode input:disabled { cursor: not-allowed; opacity: .45; }
+.dbq-pool-mode-hint { font-size: 11px; color: #9aa0a6; }
+
+.dbq-pool-empty { font-size: 12px; line-height: 18px; color: #9aa0a6; padding: 8px 0; }
+
+/* 表格：4 列 grid，带容器查询 */
+.dbq-pool-table {
+  container-type: inline-size;
+  border: 1px solid #262b33; border-radius: 10px; overflow: hidden;
+  background: rgba(255, 255, 255, .015);
 }
-.dbq-pool-row-actions button:hover:not(:disabled), .dbq-pool-controls button:hover:not(:disabled) {
+.dbq-pool-thead, .dbq-pool-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) 68px 112px;
+  align-items: center;
+  column-gap: 10px;
+  padding: 9px 12px;
+}
+.dbq-pool-thead {
+  font-size: 11px; font-weight: 600; color: #8b919b;
+  border-bottom: 1px solid #262b33; background: rgba(255, 255, 255, .03);
+}
+.dbq-pool-row { border-top: 1px solid rgba(255, 255, 255, .045); position: relative; }
+.dbq-pool-thead + .dbq-pool-row { border-top: 0; }
+.dbq-pool-row:hover { background: rgba(255, 255, 255, .025); }
+
+/* 当前服务账号行：左侧色条 + 背景 + inset 阴影（workbuddy 的做法） */
+.dbq-pool-row-current {
+  background: rgba(86, 134, 254, .07);
+  box-shadow: inset 3px 0 0 0 #4a9eff, inset 0 0 0 1px rgba(74, 158, 255, .18);
+}
+.dbq-pool-row-current:hover { background: rgba(86, 134, 254, .1); }
+
+.dbq-pool-col-account { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.dbq-pool-account-name {
+  font-size: 12.5px; font-weight: 600; color: #e8eaed;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.dbq-pool-tag {
+  flex: none; padding: 1px 6px; border-radius: 4px; font-size: 10px; line-height: 14px;
+  color: #9aa0a6; background: rgba(255, 255, 255, .06); border: 1px solid #333943;
+}
+.dbq-pool-tag-current { color: #a8c7ff; background: rgba(74, 158, 255, .16); border-color: rgba(74, 158, 255, .34); }
+
+.dbq-pool-col-status { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dbq-pool-dot { flex: none; width: 7px; height: 7px; border-radius: 999px; }
+.dbq-pool-dot-ok { background: #34d399; box-shadow: 0 0 0 2px rgba(52, 211, 153, .18); }
+.dbq-pool-dot-warn { background: #fbbf24; box-shadow: 0 0 0 2px rgba(251, 191, 36, .18); }
+.dbq-pool-dot-err { background: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, .18); }
+.dbq-pool-dot-idle { background: #6b7280; }
+.dbq-pool-status-text { font-size: 11.5px; color: #c6c9d0; white-space: nowrap; }
+.dbq-pool-status-detail {
+  font-size: 10.5px; color: #7f8590; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+
+.dbq-pool-col-cool { font-size: 11.5px; color: #9aa0a6; font-variant-numeric: tabular-nums; }
+
+.dbq-pool-col-actions { display: flex; gap: 5px; justify-content: flex-end; flex-wrap: nowrap; }
+.dbq-pool-col-actions button, .dbq-pool-actions button {
+  font-size: 11px; padding: 3px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+  border: 1px solid #3a3f47; background: #20242b; color: #e8eaed; transition: border-color .12s, background .12s;
+}
+.dbq-pool-col-actions button:hover:not(:disabled), .dbq-pool-actions button:hover:not(:disabled) {
   border-color: #4a9eff; background: #262c35;
 }
-.dbq-pool-row-actions button:disabled, .dbq-pool-controls button:disabled {
-  opacity: .45; cursor: not-allowed;
+.dbq-pool-col-actions button:disabled, .dbq-pool-actions button:disabled {
+  opacity: .4; cursor: not-allowed;
 }
-.dbq-pool-controls { display: flex; gap: 8px; flex-wrap: wrap; }
-.dbq-pool-error { font-size: 11px; color: #ff8a80; }
+.dbq-pool-btn-danger { color: #ff9b92 !important; border-color: #4a2b2b !important; }
+.dbq-pool-btn-danger:hover:not(:disabled) { border-color: #ef4444 !important; background: rgba(239, 68, 68, .12) !important; }
+.dbq-pool-btn-primary {
+  color: #a8c7ff !important; border-color: rgba(74, 158, 255, .4) !important;
+  background: rgba(74, 158, 255, .1) !important;
+}
+
+.dbq-pool-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.dbq-pool-error { font-size: 11.5px; color: #ff8a80; }
 .dbq-pool-busy { font-size: 11px; color: #9aa0a6; }
+
+/* 窄容器：收起冷却列与状态详情 */
+@container (max-width: 480px) {
+  .dbq-pool-thead, .dbq-pool-row { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.2fr) 100px; }
+  .dbq-pool-col-cool { display: none; }
+  .dbq-pool-status-detail { display: none; }
+}
 `
