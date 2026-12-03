@@ -430,6 +430,56 @@ export const DOUBAO_CARD_CSS = `
   background: rgba(74, 158, 255, .1);
 }
 
+/* 齿轮：手工指定虚拟设备 ID */
+.dbq-pool-gear {
+  padding: 2px 6px; font-size: 12px; line-height: 1;
+  border-radius: 5px; cursor: pointer;
+  border: 1px solid transparent; background: transparent;
+  color: var(--dsw-alias-label-secondary, #9aa0a6);
+}
+.dbq-pool-gear:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary, #e8eaed);
+  background: var(--dsw-alias-bg-hover, rgba(255, 255, 255, .07));
+}
+/* 手工指定过：用颜色区别于派生值，否则用户看不出这行被改动过 */
+.dbq-pool-gear-set {
+  color: #e0c27a;
+  border-color: rgba(251, 191, 36, .35);
+  background: rgba(251, 191, 36, .08);
+}
+
+/* 设备编辑器：作为该行 grid 的第二行，跨满所有列 */
+.dbq-pool-device-editor {
+  grid-column: 1 / -1;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 6px; padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l3, #2c323b);
+  background: var(--dsw-alias-bg-sunken, rgba(0, 0, 0, .18));
+}
+.dbq-pool-device-label {
+  font-size: 11px; font-weight: 600;
+  color: var(--dsw-alias-label-secondary, #9aa0a6);
+}
+.dbq-pool-device-input {
+  flex: 1 1 180px; min-width: 140px; max-width: 260px;
+  padding: 3px 7px; border-radius: 5px;
+  border: 1px solid var(--dsw-alias-border-l2, #3a3f47);
+  background: var(--dsw-alias-bg-base, #20242b);
+  color: var(--dsw-alias-label-primary, #e8eaed);
+  font-size: 11.5px; font-variant-numeric: tabular-nums;
+  letter-spacing: .3px;
+}
+.dbq-pool-device-input:focus { outline: none; border-color: #4a9eff; }
+.dbq-pool-device-note {
+  flex: 1 1 100%;
+  font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #8b919b);
+}
+.dbq-pool-device-error {
+  flex: 1 1 100%;
+  font-size: 10.5px; color: var(--dsw-alias-state-error-primary, #ff8a80);
+}
+
 .dbq-pool-col-account { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .dbq-pool-account-name {
   font-size: 12.5px; font-weight: 600; color: #e8eaed;

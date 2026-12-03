@@ -42,6 +42,8 @@ import {
   nextCandidate,
   poolMembers,
 } from './doubao-pool-runtime.ts'
+import { deviceQueryFor } from './doubao-device.ts'
+import { DEFAULT_ACCOUNT_ID } from './doubao-accounts.ts'
 import {
   CHAT_AGENT_MODE,
   TASK_AGENT_MODE,
@@ -130,6 +132,17 @@ export interface DoubaoBrowserFingerprint {
   referer?: string
   secChUa?: string
   query?: Record<string, string>
+  /**
+   * 这份指纹是**哪个账号**登录时抓的。
+   *
+   * 为什么要记：抓指纹时那个浏览器里登录的是某个具体账号，它的 device_id 属于
+   * 那个账号。把同一份 device_id 套到别的账号上，等于「两个账号同一台设备」——
+   * 正是本插件要消除的风控特征。所以只有归属账号能用它的设备字段，其余账号
+   * 用自己派生出来的虚拟设备。
+   *
+   * 旧文件没有这个字段：认作 `default` 账号（抓指纹那会儿还只有单账号）。
+   */
+  accountId?: string
 }
 
 let cachedBrowserFingerprint: DoubaoBrowserFingerprint | null | undefined
@@ -149,7 +162,56 @@ function browserFingerprint(): DoubaoBrowserFingerprint | null {
 }
 
 function clientParam(name: keyof typeof CLIENT_PARAMS): string {
-  return browserFingerprint()?.query?.[name] ?? CLIENT_PARAMS[name]
+  return effectiveQuery()[name] ?? CLIENT_PARAMS[name]
+}
+
+/**
+ * 合成一个账号生效的完整 query 身份（纯函数，便于测试）。
+ *
+ * 三层来源，优先级从上到下：
+ *
+ *  1. **本账号自己的设备身份**（`device`，见 {@link deviceQueryFor}）：派生自
+ *     本机盐 + 账号 id，或用户在该行齿轮里手工指定。这一层存在的理由是多账号：
+ *     之前所有账号共用 `CLIENT_PARAMS.device_id`，对风控层来说就是「同一台设备
+ *     登录了 N 个账号」，这是最容易被识别、最容易触发 710022004 的特征。
+ *
+ *  2. **属于本账号的浏览器指纹**（`fingerprint.accountId` 与当前账号一致）：
+ *     那是这个账号真正登录过的设备，比任何派生值都更「真」，应当原样使用。
+ *     旧指纹文件没有 accountId，认作 `default` 账号。
+ *
+ *  3. `CLIENT_PARAMS` 的客户端常量：与设备无关（aid / version_code / channel…），
+ *     不该跟着账号变 —— 把它们也派生一遍只会让请求更像伪造。
+ *
+ * 关键点：指纹属于**别的**账号时，只借用它的 UA / Referer / 非设备字段，
+ * 设备字段换成当前账号自己的。否则两个账号共享 device_id，本功能就白做了。
+ */
+export function composeQuery(
+  fingerprint: DoubaoBrowserFingerprint | null,
+  device: Record<string, string>,
+  accountId?: string,
+): Record<string, string> {
+  if (fingerprint?.query === undefined) {
+    return { ...CLIENT_PARAMS, ...device }
+  }
+  const owner = fingerprint.accountId ?? DEFAULT_ACCOUNT_ID
+  const mine = owner === (accountId ?? DEFAULT_ACCOUNT_ID)
+  if (mine) {
+    // 本账号自己的真实设备：原样使用。
+    return { ...fingerprint.query }
+  }
+  // 别人的指纹：只借它的非设备部分，4 个设备字段换成自己的。
+  //
+  // 注意**不能**在这里 merge `CLIENT_PARAMS`：那会把 runtime_version /
+  // client_platform=pc_client 这类桌面专用字段混进一个浏览器身份里，
+  // 让请求同时声称自己是浏览器和桌面客户端 —— 比任何设备共享都更容易被识别。
+  // 指纹自带完整的 query 形状，只需要替换设备字段。
+  return { ...fingerprint.query, ...device }
+}
+
+/** 当前账号生效的身份，供 `clientParam` 使用。 */
+function effectiveQuery(): Record<string, string> {
+  const accountId = currentAccount()?.id
+  return composeQuery(browserFingerprint(), deviceQueryFor(accountId), accountId)
 }
 
 /** The default Doubao assistant; content routing means the model is chosen server-side. */
@@ -190,9 +252,13 @@ export function buildQueryUrl(
   msToken?: string,
   fingerprint: DoubaoBrowserFingerprint | null = browserFingerprint(),
 ): string {
-  // A browser profile supplies the complete non-secret query shape. Do not merge
-  // desktop-only fields into it: aid/web_id/fp/platform must stay one identity.
-  const base = fingerprint?.query ?? CLIENT_PARAMS
+  // 身份来自 {@link composeQuery}：逐账号的设备字段 + 可用的浏览器指纹 +
+  // 客户端常量，三层合成。不再直接用 `fingerprint.query`，因为那会让
+  // 所有账号共享同一套 device_id（多账号下正是风控要抓的特征）。
+  // 显式传入 fingerprint 的调用方（测试 / doctor）仍然尊重它自己的身份：
+  // 归属判定会放行它的设备字段。
+  const accountId = currentAccount()?.id
+  const base = composeQuery(fingerprint, deviceQueryFor(accountId), accountId)
   const params = new URLSearchParams({ ...base, web_tab_id: randomUUID() })
   if (msToken) params.set('msToken', msToken)
   return `${endpoint}?${params.toString()}`

@@ -423,6 +423,10 @@ export interface DoubaoPoolAccountView {
   recoversInMs: number | null
   outcome: string | null
   message: string | null
+  /** 该账号当前生效的 device_id（16 位数字）。 */
+  deviceId?: string
+  /** 设备值从哪来：派生 / 手工指定 / 盐不可用时的兜底。 */
+  deviceSource?: 'derived' | 'manual' | 'fallback'
 }
 
 /** The pool payload `GET|POST {DOUBAO_POOL_PATH}` returns. */
@@ -436,4 +440,6 @@ export interface DoubaoPoolView {
   testedAt?: number
   /** 已保存的手动顺序（账号 id），拖拽据此算出新顺序。 */
   manualOrder?: string[]
+  /** 本机盐状态：不是 `ok` 时界面要说明设备值是兜底值。 */
+  deviceSaltState?: 'ok' | 'absent' | 'unreadable' | 'unwritable'
 }

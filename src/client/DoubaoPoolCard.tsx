@@ -183,6 +183,35 @@ export function DoubaoPoolCard(): ReactElement | null {
   const [dragId, setDragId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
 
+  /**
+   * 齿轮编辑器状态。
+   *
+   * `deviceEditId` 决定展开哪一行；`deviceDraft` 是输入框里的值（草稿，
+   * 点保存才提交 —— 边打字边发请求会让每次按键都改一次发出去的设备身份）。
+   */
+  const [deviceEditId, setDeviceEditId] = useState<string | null>(null)
+  const [deviceDraft, setDeviceDraft] = useState('')
+  const [deviceError, setDeviceError] = useState<string | null>(null)
+
+  /**
+   * 提交手工设备值。
+   *
+   * 本地先按同一条规则校验（16 位数字、首位非 0）：宿主也会校验，但在本地
+   * 挡住能让用户在输入框旁边立刻看到原因，而不是等一个来回的 400。
+   */
+  const submitDevice = useCallback((accountId: string): void => {
+    const value = deviceDraft.trim()
+    if (!/^[1-9]\d{15}$/.test(value)) {
+      setDeviceError('必须是 16 位数字，且不能以 0 开头')
+      return
+    }
+    setDeviceError(null)
+    void act(
+      () => postPool('device-set', { accountId, deviceId: value }),
+      'device-set',
+    ).then(() => { setDeviceEditId(null) })
+  }, [deviceDraft, act])
+
   const commitOrder = useCallback((fromId: string, toId: string): void => {
     const accounts = view?.accounts ?? []
     const ids = accounts.map(a => a.id)
@@ -356,6 +385,31 @@ export function DoubaoPoolCard(): ReactElement | null {
                   >
                     刷新昵称
                   </button>
+                  {/*
+                    齿轮：手工指定该账号的 device_id。
+                    存在的理由不是「可配置性」，而是排查 —— 某个账号被风控盯上时，
+                    第一件事就是把它的设备标识换成已知值；反过来怀疑两个账号被关联
+                    时，把其中一个改成明显不同的值。
+                  */}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={account.deviceSource === 'manual' ? 'dbq-pool-gear dbq-pool-gear-set' : 'dbq-pool-gear'}
+                    title={
+                      account.deviceSource === 'manual'
+                        ? `虚拟设备（手工指定）：${account.deviceId ?? ''}`
+                        : `虚拟设备（本机盐派生）：${account.deviceId ?? ''}`
+                    }
+                    aria-expanded={deviceEditId === account.id}
+                    onClick={() => {
+                      if (deviceEditId === account.id) { setDeviceEditId(null); return }
+                      setDeviceEditId(account.id)
+                      setDeviceDraft(account.deviceId ?? '')
+                      setDeviceError(null)
+                    }}
+                  >
+                    ⚙
+                  </button>
                   {!account.active && (
                     <button
                       type="button"
@@ -376,6 +430,48 @@ export function DoubaoPoolCard(): ReactElement | null {
                     </button>
                   )}
                 </span>
+
+                {/* 设备编辑器：跨满整行，作为该行 grid 的第二行出现 */}
+                {deviceEditId === account.id && (
+                  <div className="dbq-pool-device-editor">
+                    <span className="dbq-pool-device-label">虚拟设备 ID</span>
+                    <input
+                      className="dbq-pool-device-input"
+                      value={deviceDraft}
+                      spellCheck={false}
+                      inputMode="numeric"
+                      maxLength={16}
+                      placeholder="16 位数字，如 2697515174213273"
+                      onChange={event => { setDeviceDraft(event.currentTarget.value) }}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') submitDevice(account.id)
+                        if (event.key === 'Escape') setDeviceEditId(null)
+                      }}
+                    />
+                    <button type="button" disabled={busy} onClick={() => submitDevice(account.id)}>保存</button>
+                    <button
+                      type="button"
+                      disabled={busy || account.deviceSource !== 'manual'}
+                      title="清除手工值，回到本机盐派生"
+                      onClick={() => {
+                        void act(
+                          () => postPool('device-clear', { accountId: account.id }),
+                          'device-clear',
+                        ).then(() => { setDeviceEditId(null) })
+                      }}
+                    >
+                      恢复派生
+                    </button>
+                    <span className="dbq-pool-device-note">
+                      {account.deviceSource === 'manual'
+                        ? '当前为手工指定值'
+                        : account.deviceSource === 'fallback'
+                          ? '本机盐不可用，这是本功能之前的固定值'
+                          : '由本机盐 + 账号派生，重启不变'}
+                    </span>
+                    {deviceError !== null && <span className="dbq-pool-device-error">{deviceError}</span>}
+                  </div>
+                )}
               </div>
             )
           })}

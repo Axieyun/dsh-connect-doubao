@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Read-only HTTP view of the Doubao quota, for the plugin UI card.
  *
  * Reached at `/plugins/dsh-connect-doubao-pro/quota` on the Harness web server.
@@ -36,6 +36,7 @@ import {
 } from './doubao-pool-runtime.ts'
 import { applyManualOrder } from './doubao-order.ts'
 import { readPoolProbes, writePoolProbes } from './doubao-pool-store.ts'
+import { deviceFor, deviceStatus, setDeviceOverride, type DoubaoDeviceSaltState } from './doubao-device.ts'
 import type { DoubaoPoolProbe } from './doubao-pool.ts'
 import {
   readAccountRoster,
@@ -750,10 +751,16 @@ export interface DoubaoPoolView {
     recoversInMs: number | null
     outcome: string | null
     message: string | null
+    /** 该账号当前生效的 device_id（16 位数字）。 */
+    deviceId: string
+    /** 设备值从哪来：派生 / 手工指定 / 盐不可用时的兜底。 */
+    deviceSource: 'derived' | 'manual' | 'fallback'
   }>
   activeAccountId: string | null
   /** 已保存的手动顺序（账号 id），前端拖拽据此算出新顺序。 */
   manualOrder?: string[]
+  /** 本机盐的状态：`unreadable`/`unwritable` 时界面要说明为什么是兜底值。 */
+  deviceSaltState?: DoubaoDeviceSaltState
 }
 
 function poolView(): DoubaoPoolView {
@@ -772,6 +779,9 @@ function poolView(): DoubaoPoolView {
     const recoversInMs = probe?.retryAtMs !== undefined
       ? Math.max(0, probe.retryAtMs - now)
       : null
+    // 每行的 device_id 与来源一起返回：齿轮里要显示「当前值」，而
+    // `fallback` 时界面必须能区别于「派生出来的正常值」。
+    const device = deviceFor(account.id)
     return {
       id: account.id,
       accountName: account.accountName,
@@ -781,9 +791,16 @@ function poolView(): DoubaoPoolView {
       recoversInMs,
       outcome: probe?.outcome ?? null,
       message: probe?.message?.slice(0, 200) ?? null,
+      deviceId: device.deviceId,
+      deviceSource: device.source,
     }
   })
-  return { accounts, activeAccountId: active?.id ?? null, manualOrder }
+  return {
+    accounts,
+    activeAccountId: active?.id ?? null,
+    manualOrder,
+    deviceSaltState: deviceStatus().saltState,
+  }
 }
 
 /**
@@ -827,7 +844,12 @@ export function registerDoubaoPoolRoute(
         json(res, 400, { error: safeMessage(error) })
         return
       }
-      const payload = (body ?? {}) as { action?: unknown; accountId?: unknown; accountIds?: unknown }
+      const payload = (body ?? {}) as {
+        action?: unknown
+        accountId?: unknown
+        accountIds?: unknown
+        deviceId?: unknown
+      }
       const accountId = typeof payload.accountId === 'string' ? payload.accountId : undefined
       try {
         switch (payload.action) {
@@ -955,6 +977,36 @@ export function registerDoubaoPoolRoute(
               accountName: realName,
               ...(existing?.default === true ? { default: true } : {}),
             })
+            break
+          }
+          /**
+           * 手工指定某账号的 device_id（齿轮里的编辑）。
+           *
+           * 只改发出去的设备身份，不碰登录态、不碰额度记录 —— 它的用途是
+           * 「排查某个账号为什么被判异常」和「把两个疑似被关联的账号改成
+           * 明显不同的设备」。
+           */
+          case 'device-set': {
+            if (accountId === undefined) { json(res, 400, { error: 'accountId required' }); return }
+            const value = typeof payload.deviceId === 'string' ? payload.deviceId.trim() : ''
+            if (!readAccountRoster().some(a => a.id === accountId)) {
+              json(res, 404, { error: 'account not found' })
+              return
+            }
+            try {
+              setDeviceOverride(accountId, value)
+            } catch (error: unknown) {
+              // 非法值（不是 16 位数字）由 setDeviceOverride 抛，这里翻成 400：
+              // 静默接受会让用户以为设置成功了，而实际请求是畸形的。
+              json(res, 400, { error: safeMessage(error) })
+              return
+            }
+            break
+          }
+          /** 清除手工指定值，回到本机盐派生。 */
+          case 'device-clear': {
+            if (accountId === undefined) { json(res, 400, { error: 'accountId required' }); return }
+            setDeviceOverride(accountId, null)
             break
           }
           case 'order': {
