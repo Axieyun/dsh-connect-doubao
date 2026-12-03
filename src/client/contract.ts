@@ -398,4 +398,6 @@ export interface DoubaoPoolView {
   addedId?: string
   /** 操作失败原因（例如扫码登录未完成）。成功时不存在。 */
   error?: string
+  /** 批量测试耗时（毫秒），仅在 test-all 的响应里出现。 */
+  testedAt?: number
 }

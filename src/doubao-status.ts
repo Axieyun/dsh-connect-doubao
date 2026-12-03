@@ -23,7 +23,7 @@ import {
 import { browserLogin } from './doubao-auth-browser.ts'
 import { doubaoCatalogEntries, type DoubaoModelInfo } from './doubao-catalog.ts'
 import { invalidateDiscovery } from './doubao-discovery.ts'
-import { invalidateRenewals, fetchAccountDisplayName } from './doubao-upstream.ts'
+import { invalidateRenewals, fetchAccountDisplayName, probeAccount } from './doubao-upstream.ts'
 import type { DoubaoCatalogEntry } from './doubao-catalog.ts'
 import type { DoubaoStatsView } from './doubao-stats.ts'
 import {
@@ -35,7 +35,8 @@ import {
   recordFailure,
   forgetAccount,
 } from './doubao-pool-runtime.ts'
-import { readPoolProbes } from './doubao-pool-store.ts'
+import { readPoolProbes, writePoolProbes } from './doubao-pool-store.ts'
+import type { DoubaoPoolProbe } from './doubao-pool.ts'
 import {
   readAccountRoster,
   upsertAccount,
@@ -866,6 +867,48 @@ export function registerDoubaoPoolRoute(
             }
             removeAccount(accountId)
             forgetAccount(accountId)
+            break
+          }
+          case 'test-all': {
+            // 批量测试：逐个账号打只读的账号信息接口，把结果写进 probe store。
+            //
+            // 对标 workbuddy 的「测试」按钮。为什么必须有：账户池的排序与选号
+            // 全靠 probe，而 probe 原本只在**真实请求失败**时才写 —— 用户装了
+            // 三个号，在第一个号跑通之前，另外两个永远是「未测试」，排序等于
+            // 瞎猜。
+            //
+            // 用 probeAccount（/passport/account/info/v2，只读、不消耗推理额度），
+            // 失败也记录 —— 记的不是「账号好坏」而是「这次能不能用」。
+            const startedAt = Date.now()
+            const updates: Record<string, DoubaoPoolProbe> = {}
+            for (const account of readAccountRoster()) {
+              const cred = loadDoubaoCredentials({ accountId: account.id, force: true })
+              const result = await probeAccount(cred)
+              updates[account.id] = {
+                outcome: result.ok ? 'ok' : (cred.ok ? 'upstream' : 'session-dead'),
+                atMs: Date.now(),
+                source: 'test-batch',
+                accountName: account.accountName,
+                ...(result.ok ? {} : { message: result.detail.slice(0, 200) }),
+              }
+            }
+            if (Object.keys(updates).length > 0) writePoolProbes(updates)
+            json(res, 200, { ...poolView(), testedAt: Date.now() - startedAt })
+            deps.onChanged?.()
+            return
+          }
+          case 'test-one': {
+            if (accountId === undefined) { json(res, 400, { error: 'accountId required' }); return }
+            const cred = loadDoubaoCredentials({ accountId, force: true })
+            const result = await probeAccount(cred)
+            writePoolProbes({
+              [accountId]: {
+                outcome: result.ok ? 'ok' : (cred.ok ? 'upstream' : 'session-dead'),
+                atMs: Date.now(),
+                source: 'test-batch',
+                ...(result.ok ? {} : { message: result.detail.slice(0, 200) }),
+              },
+            })
             break
           }
           case 'rename': {

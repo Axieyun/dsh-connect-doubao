@@ -197,6 +197,14 @@ export function DoubaoPoolCard(): ReactElement | null {
                   <button
                     type="button"
                     disabled={busy}
+                    title="用只读接口测一次这个账号现在能不能用（不消耗推理额度）"
+                    onClick={() => { void act(() => postPool('test-one', { accountId: account.id })) }}
+                  >
+                    测试
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
                     title="从豆包账号信息接口拉取该账号的真实昵称"
                     onClick={() => { void act(() => postPool('rename', { accountId: account.id })) }}
                   >
@@ -241,6 +249,14 @@ export function DoubaoPoolCard(): ReactElement | null {
         </button>
         <button
           type="button"
+          disabled={busy || (view?.accounts.length ?? 0) === 0}
+          onClick={() => { void act(() => postPool('test-all')) }}
+          title="逐个账号打只读接口，把结果写进池（不消耗推理额度）"
+        >
+          测试全部
+        </button>
+        <button
+          type="button"
           disabled={busy || autoMode}
           onClick={() => { void act(() => postPool('auto')) }}
         >
@@ -254,7 +270,6 @@ export function DoubaoPoolCard(): ReactElement | null {
       )}
 
       {error !== null && <div className="dbq-pool-error">{error}</div>}
-      {busy && <div className="dbq-pool-busy">处理中…</div>}
     </div>
   )
 }
