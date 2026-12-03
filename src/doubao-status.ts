@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Read-only HTTP view of the Doubao quota, for the plugin UI card.
  *
  * Reached at `/plugins/dsh-connect-doubao-pro/quota` on the Harness web server.
@@ -37,6 +37,7 @@ import {
 import { applyManualOrder } from './doubao-order.ts'
 import { readPoolProbes, writePoolProbes } from './doubao-pool-store.ts'
 import { deviceFor, deviceStatus, setDeviceOverride, type DoubaoDeviceSaltState } from './doubao-device.ts'
+import { doubaoCheckinViaDesktop } from './doubao-checkin.ts'
 import type { DoubaoPoolProbe } from './doubao-pool.ts'
 import {
   readAccountRoster,
@@ -849,6 +850,8 @@ export function registerDoubaoPoolRoute(
         accountId?: unknown
         accountIds?: unknown
         deviceId?: unknown
+        claim?: unknown
+        restore?: unknown
       }
       const accountId = typeof payload.accountId === 'string' ? payload.accountId : undefined
       try {
@@ -1013,6 +1016,31 @@ export function registerDoubaoPoolRoute(
             if (!Array.isArray(payload.accountIds)) { json(res, 400, { error: 'accountIds must be an array' }); return }
             setManualOrder(payload.accountIds.filter((x): x is string => typeof x === 'string'))
             break
+          }
+          /**
+           * 豆包每日签到。
+           *
+           * 这条路**会结束并重启豆包的桌面端**（调试端口只能启动时给），所以
+           * 只由用户点按钮触发，绝不在启动或定时器里自动跑。
+           *
+           * 为什么要重启：签到在这个客户端里是一条发给 AI 的消息（侧栏「签到」→
+           * 打开对话 → 发「签到」），不是接口。网页端被端限制挡住
+           * （实测页面写着「仅支持在豆包电脑版参与」），HTTP 直调也拿不到活动。
+           */
+          case 'checkin': {
+            const claim = payload.claim !== false
+            const result = await doubaoCheckinViaDesktop({
+              claim,
+              restore: payload.restore !== false,
+            })
+            json(res, 200, {
+              ok: result.ok,
+              state: result.state,
+              claimed: result.claimed,
+              reason: result.reason ?? null,
+              page: result.page ?? null,
+            })
+            return
           }
           case 'failover': {
             nextCandidate()

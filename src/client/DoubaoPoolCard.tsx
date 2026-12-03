@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The account-pool block inside the Doubao Pro card.
  *
  * 参考：dsh-connect-workbuddy 的 `client/AccountPool.tsx` 视觉语言 ——
@@ -103,6 +103,10 @@ const BUSY_COPY: Record<string, { message: string; hint?: string }> = {
   select: { message: '正在切换服务账号…' },
   auto: { message: '正在恢复自动选号…' },
   order: { message: '正在保存账号顺序…' },
+  checkin: {
+    message: '正在签到…',
+    hint: '会先结束豆包、带调试端口重启，签到后恢复成普通实例（约 30 秒）',
+  },
   failover: { message: '正在换号…' },
 }
 
@@ -212,6 +216,62 @@ export function DoubaoPoolCard(): ReactElement | null {
     ).then(() => { setDeviceEditId(null) })
   }, [deviceDraft, act])
 
+  /**
+   * 签到结果。
+   *
+   * 单独存一份而不是复用 `error`：签到的三种结局（成功 / 今天没弹窗 / 失败）
+   * 都要给用户看原文，而 `error` 只是一个红字，承载不了「豆包那边说了什么」。
+   */
+  const [checkinReport, setCheckinReport] = useState<{
+    ok: boolean
+    state: string
+    reason: string | null
+    text: string | null
+  } | null>(null)
+
+  /**
+   * 执行签到。
+   *
+   * 走独立 fetch 而不是 `postPool`：签到的返回体是签到结果，不是账户池视图，
+   * 塞进 `postPool` 会让它把结果当成 pool 覆盖掉界面状态。
+   */
+  const runCheckin = useCallback(async (): Promise<void> => {
+    setBusy(true)
+    setBusyAction('checkin')
+    setCheckinReport(null)
+    setError(null)
+    try {
+      const response = await fetch(DOUBAO_POOL_PATH, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { accept: 'application/json', 'content-type': 'application/json', 'x-dsh-doubao-write': '1' },
+        body: JSON.stringify({ action: 'checkin', claim: true, restore: true }),
+      })
+      const data = await response.json() as {
+        ok?: boolean
+        state?: string
+        reason?: string | null
+        page?: { text?: string } | null
+        error?: string
+      }
+      if (!response.ok) {
+        setError(data?.error ?? `签到失败（HTTP ${String(response.status)}）`)
+        return
+      }
+      setCheckinReport({
+        ok: data.ok === true,
+        state: data.state ?? 'unknown',
+        reason: typeof data.reason === 'string' ? data.reason : null,
+        text: typeof data.page?.text === 'string' ? data.page.text : null,
+      })
+    } catch (error: unknown) {
+      setError(`签到请求失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setBusy(false)
+      setBusyAction(null)
+      await reload()
+    }
+  }, [reload])
   const commitOrder = useCallback((fromId: string, toId: string): void => {
     const accounts = view?.accounts ?? []
     const ids = accounts.map(a => a.id)
@@ -504,7 +564,38 @@ export function DoubaoPoolCard(): ReactElement | null {
         >
           恢复自动选号
         </button>
+        {/*
+          签到：会重启豆包桌面端，所以按钮文案先把代价说清 ——
+          用户点之前就知道自己的豆包会被关掉再重开。
+        */}
+        <button
+          type="button"
+          disabled={busy}
+          className="dbq-pool-btn-checkin"
+          title="豆包的签到只能通过它自己的桌面端完成。这一步会先结束豆包、带调试端口重启，签到后恢复成普通实例。"
+          onClick={() => {
+            void runCheckin()
+          }}
+        >
+          签到（会重启豆包）
+        </button>
       </div>
+
+      {checkinReport !== null && (
+        <div className={`dbq-pool-checkin ${checkinReport.ok ? 'dbq-pool-checkin-ok' : 'dbq-pool-checkin-bad'}`}>
+          <span className="dbq-pool-checkin-head">
+            {checkinReport.ok ? '✅ 签到完成' : '⚠️ 签到未确认'}
+            <span className="dbq-pool-checkin-state">{checkinReport.state}</span>
+          </span>
+          {checkinReport.reason !== null && <span className="dbq-pool-checkin-reason">{checkinReport.reason}</span>}
+          {checkinReport.text !== null && (
+            <details className="dbq-pool-checkin-detail">
+              <summary>豆包那边的回复原文</summary>
+              <pre>{checkinReport.text}</pre>
+            </details>
+          )}
+        </div>
+      )}
 
       {error !== null && <div className="dbq-pool-error">{error}</div>}
 

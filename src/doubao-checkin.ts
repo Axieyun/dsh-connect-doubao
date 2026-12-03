@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 豆包每日签到（领额度）：驱动一个真实 Chromium 打开活动页并点击。
  *
  * ## 为什么不用 HTTP 直调
@@ -30,9 +30,12 @@
  *
  * @module dsh-connect-doubao/pro-checkin
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { join } from 'node:path'
 import { browserProfileDir, findBrowser, openSocket } from './doubao-auth-browser.ts'
+import { doubaoDataPath } from './doubao-paths.ts'
 
 /** 签到页（桌面端内嵌标签页的同款 URL）。 */
 export const DOUBAO_CHECKIN_PAGE = 'https://www.doubao.com/pc/agent-explore'
@@ -552,6 +555,699 @@ export async function doubaoCheckin(options: DoubaoCheckinOptions = {}): Promise
     // 只在是我们拉起的那个进程上关它 —— 绝不动用户自己的浏览器窗口。
     if (child !== undefined && child.exitCode === null) {
       try { child.kill() } catch { /* 已退出 */ }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 桌面端模式的辅助（进程、target、CDP 求值/点击）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 跑一段 PowerShell，返回输出。
+ *
+ * 用 `-EncodedCommand`（UTF-16LE base64）传脚本：里面既有中文又有嵌套引号，
+ * 直接 `-Command` 会被 PowerShell 的解析层搅碎（参考项目也踩过这个）。
+ */
+function runPowerShell(script: string, timeoutMs = 20_000): string {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  return execFileSync('powershell', [
+    '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded,
+  ], { encoding: 'utf8', timeout: timeoutMs, windowsHide: true })
+}
+
+/** 一个目录里的 Doubao.exe 是不是真正的 Electron 应用（不是启动壳）。 */
+function isElectronAppDir(dir: string): boolean {
+  if (!existsSync(join(dir, 'Doubao.exe'))) return false
+  // Electron 应用目录的两个特征文件；启动壳目录没有它们
+  return existsSync(join(dir, 'resources.pak')) || existsSync(join(dir, 'icudtl.dat'))
+}
+
+/** 是否有 Doubao 进程在跑。 */
+function doubaoRunning(): boolean {
+  try {
+    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq Doubao.exe', '/NH'], {
+      encoding: 'utf8', timeout: 10_000, windowsHide: true,
+    })
+    return /Doubao\.exe/i.test(out)
+  } catch {
+    return false
+  }
+}
+
+/** 结束所有 Doubao 进程，等到真的退出。 */
+async function stopDoubao(): Promise<void> {
+  try {
+    execFileSync('taskkill', ['/IM', 'Doubao.exe', '/F', '/T'], { timeout: 20_000, windowsHide: true })
+  } catch { /* 本来就没在跑 */ }
+  // Electron 是多进程，taskkill 返回时子进程可能还在收尾
+  for (let i = 0; i < 30; i++) {
+    if (!doubaoRunning()) return
+    await new Promise(r => setTimeout(r, 300))
+  }
+}
+
+interface CdpTarget {
+  type?: string
+  title?: string
+  url?: string
+  webSocketDebuggerUrl?: string
+}
+
+/** 列出调试端口上的所有 target。 */
+async function listTargets(port: number): Promise<CdpTarget[]> {
+  const response = await fetch(`http://127.0.0.1:${port}/json/list`)
+  if (!response.ok) throw new Error(`列 target 失败：HTTP ${response.status}`)
+  return await response.json() as CdpTarget[]
+}
+
+/**
+ * 在页面里求值。
+ *
+ * 统一返回 `unknown`，调用方自己窄化 —— 表达式里返回的是 `JSON.stringify(...)`
+ * 还是对象字面量由各脚本决定，这里不做猜测。
+ */
+async function evaluateJson(connection: CdpConnection, expression: string): Promise<unknown> {
+  const result = await connection.command('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: false,
+  }) as { result?: { value?: unknown } }
+  return result.result?.value
+}
+
+/** 在坐标处做一次真实的鼠标点击（press + release）。 */
+async function clickPoint(connection: CdpConnection, point: { x: number, y: number }): Promise<void> {
+  for (const type of ['mousePressed', 'mouseReleased'] as const) {
+    await connection.command('Input.dispatchMouseEvent', {
+      type,
+      x: point.x,
+      y: point.y,
+      button: 'left',
+      clickCount: 1,
+    })
+  }
+}
+
+/**
+ * 找豆包桌面端的可执行文件。
+ *
+ * 四级来源，从最权威到最兜底：
+ *   1. `DSH_DOUBAO_EXE` 环境变量（绿色版 / 非常规安装）
+ *   2. 运行中的进程（用户实际在跑的那个就是正主）
+ *   3. 卸载注册表：`DisplayName` 命中「豆包 / Doubao」的项，取
+ *      `InstallLocation`、`DisplayIcon`、`UninstallString` 反推安装根目录
+ *   4. 常见目录扫描
+ *
+ * 第 3 条是这台机器的关键：豆包装在 `E:\LenovoSoftstore\Install\doubao`，
+ * 完全不在标准目录里，只有注册表里那句
+ * `DisplayIcon = "E:\LenovoSoftstore\Install\doubao\icon.ico"` 指向它。
+ */
+export function findDoubaoExe(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const override = env['DSH_DOUBAO_EXE']
+  if (override !== undefined && override.trim() !== '' && existsSync(override.trim())) return override.trim()
+
+  const fromRoot = (root: string): string | undefined => {
+    const cleaned = root.replace(/^"|"$/g, '').trim()
+    if (cleaned === '') return undefined
+    for (const rel of ['', 'app', join('Application', 'app'), 'Application']) {
+      const dir = rel === '' ? cleaned : join(cleaned, rel)
+      if (isElectronAppDir(dir)) return join(dir, 'Doubao.exe')
+    }
+    return undefined
+  }
+
+  // 1) 运行中的进程
+  try {
+    const out = runPowerShell(
+      "Get-CimInstance Win32_Process -Filter \"Name='Doubao.exe'\" -ErrorAction SilentlyContinue "
+      + "| Select-Object -First 1 -ExpandProperty ExecutablePath",
+      15_000,
+    )
+    const path = out.trim().split(/\r?\n/)[0]?.trim() ?? ''
+    if (path !== '' && existsSync(path)) {
+      const dir = path.replace(/[\\/][^\\/]+$/, '')
+      if (isElectronAppDir(dir)) return join(dir, 'Doubao.exe')
+      const parent = fromRoot(dir)
+      if (parent !== undefined) return parent
+      return path
+    }
+  } catch { /* 没有运行中的进程，或 PowerShell 不可用 */ }
+
+  // 2) 卸载注册表
+  try {
+    const out = runPowerShell(`
+$ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+$keys = @(
+  'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+)
+foreach ($key in $keys) {
+  Get-ChildItem $key | ForEach-Object {
+    $p = Get-ItemProperty $_.PSPath
+    if ($p.DisplayName -match '\u8c46\u5305|Doubao') {
+      if ($p.InstallLocation) { $p.InstallLocation }
+      if ($p.DisplayIcon) { Split-Path -Parent ($p.DisplayIcon -replace '"','') }
+      if ($p.UninstallString) { Split-Path -Parent ((($p.UninstallString -replace '"','') -split ' ')[0]) }
+    }
+  }
+}
+`, 25_000)
+    for (const line of out.split(/\r?\n/)) {
+      const found = fromRoot(line)
+      if (found !== undefined) return found
+    }
+  } catch { /* 注册表不可读 */ }
+
+  // 3) 常见目录
+  const roots = [
+    env['LOCALAPPDATA'], env['PROGRAMFILES'], env['PROGRAMFILES(X86)'], env['APPDATA'], env['PROGRAMDATA'],
+  ].filter((v): v is string => typeof v === 'string' && v !== '')
+  for (const root of roots) {
+    for (const rel of ['Doubao', join('Doubao', 'Application'), join('Programs', 'Doubao'), join('Programs', 'Doubao', 'Application')]) {
+      const found = fromRoot(join(root, rel))
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
+}
+
+/* ==================================================================== *
+ * 签到：照搬 bluechonk/doubao-auto-checkin 的已验证实现
+ * ==================================================================== *
+ *
+ * 用户明确：「你就不能抄 github 上别人的项目吗？」—— 可以，而且应该。
+ * 下面这一整段的选择器与状态机来自该项目
+ *   https://github.com/bluechonk/doubao-auto-checkin
+ * （MIT，见 THIRD_PARTY_NOTICES 说明），它在**同款 Windows 客户端**上跑通过：
+ *
+ *   - 签到卡片有稳定的语义属性 `[data-reward-code="daily_signin"]`，
+ *     不依赖带哈希的 class 名 —— 这是整件事的关键，我之前靠文本猜才一直错。
+ *   - 入口是左下角账号菜单里的「免费领额度」，签到页是内嵌标签页
+ *     `pc/agent-explore`。
+ *   - 签到接口 `POST /alice/ug/campaign/landing/checkin`（查询串带 a_bogus），
+ *     所以不自己构造请求，只点 UI 让客户端自己发。
+ *
+ * ## 我在这件事上走过的一段弯路（留档，防止有人再走）
+ *
+ * 第一版没有抄上游，而是按文本「签到」在侧栏里找入口 —— 命中的其实是
+ * **「最近」对话列表里一条标题叫「签到」的历史对话**，于是整条路变成了
+ * 「打开那条对话 → 再发一条『签到』消息」。那不是签到入口，是被用户当场
+ * 纠正的（「不是通过会话窗口签到的！！！」）。
+ * 教训很直接：**有能跑通的参考实现就照抄它的选择器**，别用文案去猜 DOM。
+ *
+ * 与上游的三处差异（都是为了这台机器/这个版本）：
+ *   1. 入口文案做了**候选列表**：上游写死「免费领额度」，本机实测账号菜单里
+ *      显示的是「免费用豆包工作」——按候选依次试，不写死一个。
+ *   2. 启动/恢复用本插件自己的进程管理（上游是独立 CLI，不关心用户是否在跑）。
+ *   3. 首次成功时把签到卡片 DOM 落盘，方便以后核对选择器是否还成立。
+ */
+
+/**
+ * 页面锚点。
+ *
+ * 优先用语义化的 `data-*` 属性，避免依赖构建后带哈希的 class 名
+ * —— 这一条判断直接抄自上游，也解释了为什么我之前的文本匹配一直在错。
+ */
+export const CHECKIN_ANCHORS = {
+  /** 每日签到卡片 */
+  signinCard: '[data-reward-code="daily_signin"]',
+  /** 已签到后出现的对勾标记 */
+  rewardedMark: '[class*="rewarded-"]',
+  /** 积分数字 */
+  pointsValue: '[class*="pointsValue"]',
+  /** 签到按钮文案 */
+  signinButtonText: '立即签到',
+  /** 签到页 URL 特征 */
+  pageUrl: 'pc/agent-explore',
+  /** 签到接口（只用来在 Network 里认这次点击的旁证，不自己构造请求） */
+  checkinApi: '/alice/ug/campaign/landing/checkin',
+  /** 活动接口前缀（含签到后的详情刷新） */
+  campaignApi: '/alice/ug/campaign/',
+} as const
+
+/**
+ * 账号菜单里签到页入口的候选文案。
+ *
+ * 上游只有一个「免费领额度」；本机实测菜单里叫「免费用豆包工作」。
+ * 按顺序试，命中哪个用哪个 —— 写死一个就会在新版客户端上失效。
+ */
+export const CHECKIN_ENTRY_TEXTS = ['免费领额度', '免费用豆包工作', '领取额度', '去签到'] as const
+
+/** 落盘路径：成功读到签到卡片时把它的 DOM 存下来，供以后核对选择器。 */
+export function checkinPopupDumpPath(): string {
+  return doubaoDataPath('doubao-checkin-card.html')
+}
+
+/** 读签到页状态（照抄上游的字段集合，多带了 url/title 便于排查）。 */
+const READ_CARD_STATE_SCRIPT = `(() => {
+  const card = document.querySelector(${JSON.stringify(CHECKIN_ANCHORS.signinCard)})
+  const button = card ? card.querySelector('button') : null
+  const rewarded = card ? !!card.querySelector(${JSON.stringify(CHECKIN_ANCHORS.rewardedMark)}) : false
+  const points = [...document.querySelectorAll(${JSON.stringify(CHECKIN_ANCHORS.pointsValue)})]
+    .map((el) => Number(String(el.textContent || '').replace(/[^0-9]/g, '')))
+    .filter((n) => Number.isFinite(n))
+  return {
+    url: location.href,
+    title: document.title,
+    nodeCount: document.getElementsByTagName('*').length,
+    frameCount: window.frames.length,
+    hasCard: !!card,
+    cardText: card ? card.textContent.trim() : null,
+    hasButton: !!button,
+    buttonText: button ? button.textContent.trim() : null,
+    buttonDisabled: button ? !!button.disabled : null,
+    hasRewardedMark: rewarded,
+    points,
+    signedWords: /已签到|今日已签到/.test(document.body.innerText || ''),
+    loginWords: /扫码登录|登录后|请登录/.test(document.body.innerText || ''),
+  }
+})()`
+
+/** 签到页读数。 */
+export interface CheckinPageState {
+  url: string
+  title: string
+  nodeCount: number
+  frameCount: number
+  hasCard: boolean
+  cardText: string | null
+  hasButton: boolean
+  buttonText: string | null
+  buttonDisabled: boolean | null
+  hasRewardedMark: boolean
+  points: number[]
+  signedWords: boolean
+  loginWords: boolean
+}
+
+/** 依据页面快照判定状态（逐个分支照抄上游）。 */
+export function classifyCheckinState(state: Pick<CheckinPageState,
+  'hasCard' | 'loginWords' | 'hasButton' | 'buttonText' | 'buttonDisabled' | 'hasRewardedMark' | 'signedWords'
+>): DoubaoCheckinState {
+  if (!state.hasCard) {
+    if (state.loginWords) return 'not_logged_in'
+    return 'no_card'
+  }
+  if (state.hasButton && state.buttonText !== null
+    && state.buttonText.includes(CHECKIN_ANCHORS.signinButtonText)
+    && state.buttonDisabled !== true) {
+    return 'pending'
+  }
+  if (state.hasRewardedMark || (!state.hasButton && state.signedWords)) return 'checked_in'
+  if (state.hasButton && state.buttonDisabled === true) return 'unknown'
+  return 'unknown'
+}
+
+/**
+ * 定位左下角账号按钮：带菜单、含头像、位于侧栏底部。
+ * 不依赖昵称文案，换账号也能命中。（上游原样）
+ */
+const LOCATE_ACCOUNT_SCRIPT = `(() => {
+  const vh = innerHeight
+  const footer = [...document.querySelectorAll('button[aria-haspopup="menu"]')].filter((el) => {
+    const r = el.getBoundingClientRect()
+    return r.width > 100 && r.height > 24 && r.y > vh - 140 && r.y < vh - 2
+  })
+  if (!footer.length) return null
+  const withAvatar = footer.filter((el) => el.querySelector('img'))
+  const el = withAvatar[0] || footer.sort((a, b) => b.getBoundingClientRect().y - a.getBoundingClientRect().y)[0]
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  const r = el.getBoundingClientRect()
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+})()`
+
+/** 在已打开的菜单里定位签到页入口（文案来自候选列表）。（上游原样 + 候选文案） */
+function locateEntryScript(): string {
+  return `(() => {
+  const entries = ${JSON.stringify(CHECKIN_ENTRY_TEXTS)}
+  const menus = [...document.querySelectorAll('[role="menu"]')].filter((m) => {
+    const r = m.getBoundingClientRect()
+    return r.width > 20 && r.height > 20
+  })
+  for (const wanted of entries) {
+    for (const menu of menus) {
+      if (!(menu.innerText || '').includes(wanted)) continue
+      const nodes = [...menu.querySelectorAll('*')].filter((el) => (el.textContent || '').trim() === wanted)
+      const visible = nodes.filter((el) => {
+        const r = el.getBoundingClientRect()
+        return r.width > 4 && r.height > 4
+      })
+      if (!visible.length) continue
+      // 取面积最小的那个：最内层的可点节点，避免点到整片菜单容器上
+      const el = visible.sort((a, b) => {
+        const ra = a.getBoundingClientRect()
+        const rb = b.getBoundingClientRect()
+        return ra.width * ra.height - rb.width * rb.height
+      })[0]
+      const r = el.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, text: wanted }
+    }
+  }
+  return null
+})()`
+}
+
+/** 等某个 target 出现。 */
+async function waitForTarget(
+  port: number,
+  match: (target: CdpTarget) => boolean,
+  timeoutMs: number,
+): Promise<CdpTarget | undefined> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const found = (await listTargets(port)).find(match)
+      if (found?.webSocketDebuggerUrl !== undefined) return found
+    } catch { /* 端口抖动 */ }
+    await new Promise(r => setTimeout(r, 400))
+  }
+  return undefined
+}
+
+/** 读签到页状态（不抛错，失败返回 null）。 */
+async function readCheckinState(connection: CdpConnection): Promise<CheckinPageState | null> {
+  const value = await evaluateJson(connection, READ_CARD_STATE_SCRIPT).catch(() => null)
+  if (value === null || typeof value !== 'object') return null
+  return value as CheckinPageState
+}
+
+/** 等签到卡片出现或明确状态。 */
+async function waitForSigninReady(connection: CdpConnection, timeoutMs: number): Promise<CheckinPageState | null> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const state = await readCheckinState(connection)
+    if (state !== null && (state.hasCard || state.loginWords)) return state
+    await new Promise(r => setTimeout(r, 400))
+  }
+  return null
+}
+
+export interface DoubaoDesktopCheckinOptions {
+  /** true = 真的点签到；false 只读状态（仍需重启，因为要先开调试端口）。 */
+  claim?: boolean
+  /** 完成后是否把应用恢复成「不带调试端口」的正常实例。默认 true。 */
+  restore?: boolean
+  /** 点击后等状态收敛的时长。 */
+  timeoutMs?: number
+  /** 整个流程超时。 */
+  totalTimeoutMs?: number
+  onProgress?: (message: string) => void
+}
+
+/**
+ * 通过驱动豆包桌面端完成签到。
+ *
+ * 流程（照搬上游）：
+ *   结束豆包 → 带调试端口重启 → 连主界面 →
+ *   点左下角账号按钮 → 点菜单里的签到入口 → 等 `pc/agent-explore` 标签页 →
+ *   读签到卡片状态 → 点「立即签到」→ 等状态收敛 / 接口 200 → 报结论
+ *
+ * 会结束并重启用户正在用的豆包 —— 只应由用户显式触发的路由动作调用。
+ */
+export async function doubaoCheckinViaDesktop(
+  options: DoubaoDesktopCheckinOptions = {},
+): Promise<DoubaoCheckinResult> {
+  const say = options.onProgress ?? (() => {})
+  const settleTimeoutMs = options.timeoutMs ?? 20_000
+  const totalMs = options.totalTimeoutMs ?? 180_000
+  const deadline = Date.now() + totalMs
+  const restore = options.restore !== false
+
+  const base: DoubaoCheckinResult = {
+    ok: false,
+    state: 'unknown',
+    points: null,
+    claimed: false,
+    pointsBefore: null,
+    pointsAfter: null,
+    api: null,
+  }
+
+  const exe = findDoubaoExe()
+  if (exe === undefined) {
+    return { ...base, reason: '没找到豆包桌面端。可以用环境变量 DSH_DOUBAO_EXE 指定 Doubao.exe 的完整路径。' }
+  }
+
+  const wasRunning = doubaoRunning()
+  say(`豆包桌面端：${exe}`)
+  say(`原本${wasRunning ? '在运行，将先结束它' : '未运行'}…`)
+
+  const port = await freePort()
+  let launched = false
+  let chatConnection: CdpConnection | undefined
+  let pageConnection: CdpConnection | undefined
+
+  try {
+    await stopDoubao()
+    say(`带调试端口 ${port} 重启豆包…`)
+    spawn(exe, [`--remote-debugging-port=${port}`], { detached: true, stdio: 'ignore' }).unref()
+    launched = true
+
+    /** 1) 主界面就绪 */
+    const mainTarget = await waitForTarget(
+      port,
+      t => (t.url ?? '').includes('doubao-chat/chat') && typeof t.webSocketDebuggerUrl === 'string',
+      45_000,
+    )
+    if (mainTarget?.webSocketDebuggerUrl === undefined) {
+      throw new Error('等不到豆包主界面（应用可能没能启动，或调试端口没开）')
+    }
+
+    /**
+     * 2) 确保签到页开着。
+     *
+     * 先看有没有现成的 `pc/agent-explore` 标签页；没有就走 UI 打开。
+     * （上游 `ensureSigninPage` 同一条判断顺序）
+     */
+    let pageTarget = (await listTargets(port).catch(() => []))
+      .find(t => (t.url ?? '').includes(CHECKIN_ANCHORS.pageUrl))
+    if (pageTarget?.webSocketDebuggerUrl === undefined) {
+      say('通过账号菜单打开签到页…')
+      chatConnection = await connect(mainTarget.webSocketDebuggerUrl)
+      await chatConnection.command('Runtime.enable', {})
+
+      /** 菜单可能已经开着（用户或上一次操作留下的），先用现成的 */
+      let opened = false
+      for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+        let entryPoint = await evaluateJson(chatConnection, locateEntryScript())
+          .catch(() => null) as { x: number, y: number, text: string } | null
+
+        if (entryPoint === null) {
+          /** 冷启动渲染慢，先等账号按钮出现 */
+          let accountPoint: { x: number, y: number } | null = null
+          const readyDeadline = Math.min(deadline, Date.now() + 25_000)
+          while (Date.now() < readyDeadline && accountPoint === null) {
+            accountPoint = await evaluateJson(chatConnection, LOCATE_ACCOUNT_SCRIPT)
+              .catch(() => null) as { x: number, y: number } | null
+            if (accountPoint === null) await new Promise(r => setTimeout(r, 500))
+          }
+          if (accountPoint === null) throw new Error('没找到左下角账号按钮（主界面可能还没渲染完）')
+          await clickPoint(chatConnection, accountPoint)
+          say('已点开账号菜单')
+
+          for (let i = 0; i < 12 && entryPoint === null; i++) {
+            await new Promise(r => setTimeout(r, 300))
+            entryPoint = await evaluateJson(chatConnection, locateEntryScript())
+              .catch(() => null) as { x: number, y: number, text: string } | null
+          }
+        }
+        if (entryPoint !== null) {
+          await clickPoint(chatConnection, entryPoint)
+          say(`已点击「${entryPoint.text}」`)
+          opened = true
+        } else {
+          say('菜单里还没看到签到入口，重试…')
+          await new Promise(r => setTimeout(r, 400))
+        }
+      }
+      if (!opened) {
+        throw new Error(
+          `账号菜单里没找到签到入口（试过：${CHECKIN_ENTRY_TEXTS.join(' / ')}）。`
+          + '客户端版本可能改了这个入口的文案。',
+        )
+      }
+
+      pageTarget = await waitForTarget(
+        port,
+        t => (t.url ?? '').includes(CHECKIN_ANCHORS.pageUrl),
+        30_000,
+      )
+      if (pageTarget?.webSocketDebuggerUrl === undefined) {
+        throw new Error('签到页没有打开（没等到 pc/agent-explore 标签页）')
+      }
+    }
+
+    /** 3) 连签到页 */
+    pageConnection = await connect(pageTarget.webSocketDebuggerUrl)
+    await pageConnection.command('Runtime.enable', {})
+    await pageConnection.command('Network.enable', { maxPostDataSize: 200_000 })
+
+    /** 捕获签到接口的旁证（不构造请求，只观察客户端自己发的） */
+    const apiRef: { hit: DoubaoCheckinResult['api'] } = { hit: null }
+    let checkinStatus: number | null = null
+    pageConnection.on('Network.responseReceived', (params) => {
+      const response = params['response'] as { status?: unknown, url?: unknown } | undefined
+      const url = typeof response?.url === 'string' ? response.url : ''
+      if (!url.includes(CHECKIN_ANCHORS.checkinApi)) return
+      checkinStatus = typeof response?.status === 'number' ? response.status : null
+      apiRef.hit = { status: checkinStatus ?? 0, code: null, msg: null }
+    })
+
+    say('读签到卡片…')
+    const before = await waitForSigninReady(pageConnection, Math.min(deadline, Date.now() + 20_000))
+    if (before === null) {
+      throw new Error('签到页没有渲染出签到卡片（页面可能加载失败）')
+    }
+    const stateBefore = classifyCheckinState(before)
+    const pointsBefore = before.points[0] ?? null
+    base.points = pointsBefore
+    base.pointsBefore = pointsBefore
+    say(`签到前：${stateBefore}（额度 ${pointsBefore ?? '?'}）`)
+
+    /** 首次成功读到卡片时把 DOM 落盘，方便以后核对选择器是否仍成立 */
+    try {
+      const html = await evaluateJson(pageConnection, `(() => {
+        const card = document.querySelector(${JSON.stringify(CHECKIN_ANCHORS.signinCard)})
+        return card ? card.outerHTML.slice(0, 60000) : ''
+      })()`)
+      if (typeof html === 'string' && html !== '') {
+        writeFileSync(
+          checkinPopupDumpPath(),
+          `<!-- ${new Date().toISOString()} state=${stateBefore} -->\n${html}\n`,
+          'utf8',
+        )
+        say(`已保存签到卡片 DOM：${checkinPopupDumpPath()}`)
+      }
+    } catch { /* 取证失败不影响签到 */ }
+
+    const snapshot = {
+      title: before.title,
+      url: before.url,
+      text: before.cardText ?? '',
+    }
+
+    if (stateBefore === 'checked_in') {
+      return { ...base, ok: true, state: 'checked_in', pointsAfter: pointsBefore, page: snapshot }
+    }
+    if (stateBefore === 'not_logged_in') {
+      return { ...base, ok: false, state: 'not_logged_in', reason: '客户端未登录，请先登录豆包后再执行签到', page: snapshot }
+    }
+    if (stateBefore === 'no_card') {
+      return {
+        ...base,
+        ok: false,
+        state: 'no_card',
+        reason: `页面上没有找到「每日签到」卡片（${CHECKIN_ANCHORS.signinCard}）：可能页面未加载完成，或活动未开放。`,
+        page: snapshot,
+      }
+    }
+    if (stateBefore !== 'pending') {
+      return {
+        ...base,
+        ok: false,
+        state: stateBefore,
+        reason: `签到状态无法判定（button=${String(before.hasButton)}, rewarded=${String(before.hasRewardedMark)}）`,
+        page: snapshot,
+      }
+    }
+    if (options.claim !== true) return { ...base, ok: true, state: 'pending', page: snapshot }
+
+    /** 4) 点「立即签到」——点之前重新取一次坐标（上游同一条防护） */
+    const point = await evaluateJson(pageConnection, `(() => {
+      const card = document.querySelector(${JSON.stringify(CHECKIN_ANCHORS.signinCard)})
+      const button = card && card.querySelector('button')
+      if (!button) return null
+      button.scrollIntoView({ block: 'center', inline: 'center' })
+      const r = button.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })()`).catch(() => null) as { x: number, y: number } | null
+    if (point === null) {
+      return {
+        ...base,
+        ok: false,
+        state: 'unknown',
+        reason: '「立即签到」按钮已消失，可能状态刚刚变化',
+        page: snapshot,
+      }
+    }
+    say(`点击「立即签到」（${Math.round(point.x)}, ${Math.round(point.y)}）…`)
+    await clickPoint(pageConnection, point)
+
+    /** 5) 等状态收敛 */
+    const settleDeadline = Math.min(deadline, Date.now() + settleTimeoutMs)
+    let after = before
+    let finalState: DoubaoCheckinState = 'pending'
+    while (Date.now() < settleDeadline) {
+      await new Promise(r => setTimeout(r, 400))
+      const next = await readCheckinState(pageConnection)
+      if (next === null) continue
+      after = next
+      finalState = classifyCheckinState(after)
+      if (finalState !== 'pending' && finalState !== 'unknown') break
+    }
+    // 再等一拍让接口返回体与额度刷新落地
+    await new Promise(r => setTimeout(r, 600))
+    const settled = await readCheckinState(pageConnection)
+    if (settled !== null) after = settled
+    const pointsAfter = after.points[0] ?? null
+
+    if (finalState === 'checked_in' || classifyCheckinState(after) === 'checked_in') {
+      return {
+        ...base,
+        ok: true,
+        state: 'checked_in',
+        claimed: true,
+        pointsAfter,
+        api: apiRef.hit,
+        page: { title: after.title, url: after.url, text: after.cardText ?? '' },
+      }
+    }
+    // 接口成功但 UI 未收敛：如实报告，不假装成功
+    if (checkinStatus === 200) {
+      return {
+        ...base,
+        ok: true,
+        state: 'checked_in',
+        claimed: true,
+        pointsAfter,
+        api: apiRef.hit,
+        reason: '签到接口返回成功，但页面状态未刷新，请打开签到页确认',
+        page: { title: after.title, url: after.url, text: after.cardText ?? '' },
+      }
+    }
+    const apiText = checkinStatus !== null ? `，签到接口 HTTP ${String(checkinStatus)}` : '，未捕获到签到接口请求'
+    return {
+      ...base,
+      ok: false,
+      state: finalState,
+      claimed: true,
+      pointsAfter,
+      api: apiRef.hit,
+      reason: `点击后签到状态未变为已签到（当前判定：${finalState}${apiText}）`,
+      page: { title: after.title, url: after.url, text: after.cardText ?? '' },
+    }
+  } catch (error: unknown) {
+    return {
+      ...base,
+      ok: false,
+      reason: error instanceof Error ? error.message : String(error),
+    }
+  } finally {
+    pageConnection?.close()
+    chatConnection?.close()
+    // 恢复成「不带调试端口」的普通实例：把一个开着调试端口的登录态应用留在
+    // 用户机器上不是我们该做的事。
+    if (launched && restore) {
+      say('恢复豆包为普通实例（不带调试端口）…')
+      await stopDoubao()
+      try {
+        spawn(exe, [], { detached: true, stdio: 'ignore' }).unref()
+      } catch { /* 起不来说明用户自己会再点开 */ }
+    } else if (launched) {
+      say('豆包保持带调试端口运行（restore=false）。')
     }
   }
 }
