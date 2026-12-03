@@ -131,6 +131,23 @@ export function DoubaoComposerCredits({ visible }: ComposerCreditsProps): ReactE
     void loadPanel(false)
   }, [open, loadPanel])
 
+  /**
+   * 读数失败时的快速重试。
+   *
+   * 反例（实际遇到）：路由在宿主重启前是 404，读数一直显示 `!`，而 5 分钟
+   * 的轮询周期意味着用户得等很久才可能恢复。插件刚更新、宿主还没重启时
+   * 必然发生。这里在「还没成功读到过」时用较短间隔重试，成功一次后停止。
+   */
+  useEffect(() => {
+    if (!visible || readout !== null) return undefined
+    const timer = setInterval(() => {
+      void fetchCredits(false).then(next => {
+        if (next !== null) setReadout(next)
+      })
+    }, 15_000)
+    return () => { clearInterval(timer) }
+  }, [visible, readout])
+
   useDismissOnOutsidePointer(rootRef, open, setOpen, panelRef)
   const position = useAnchoredPosition({
     open,
@@ -156,9 +173,20 @@ export function DoubaoComposerCredits({ visible }: ComposerCreditsProps): ReactE
   // 读数取「当前服务账号」的余额；没有 active 标记时退回第一行。
   const source = readout?.accounts ?? []
   const current = source.find(a => a.active) ?? source[0]
-  const readoutText = current === undefined
-    ? '豆包 Pro · —'
-    : `豆包 Pro · ${formatCredits(current.available)}`
+  // 读数三种状态，不能都显示成「—」：
+  //   拿到数据 → 数字或（那一号读不到时的）`—`
+  //   还没读到过 → `…`（还在加载）
+  //   读失败 → `!`（配合 title 说明），否则用户以为账号真没钱
+  const readoutText = current !== undefined
+    ? `豆包 Pro · ${formatCredits(current.available)}`
+    : readout === null
+      ? '豆包 Pro · …'
+      : '豆包 Pro · !'
+  const readoutTitle = current !== undefined
+    ? '点击查看各账号余额'
+    : readout === null
+      ? '正在读取余额…'
+      : '读取余额失败，点开重试'
 
   const rows = panelData?.accounts ?? []
 
@@ -170,7 +198,7 @@ export function DoubaoComposerCredits({ visible }: ComposerCreditsProps): ReactE
           className="dbq-credits-readout"
           aria-haspopup="dialog"
           aria-expanded={open}
-          title="点击查看各账号余额"
+          title={readoutTitle}
           onClick={() => { setOpen(v => !v) }}
         >
           {readoutText}
@@ -198,7 +226,20 @@ export function DoubaoComposerCredits({ visible }: ComposerCreditsProps): ReactE
           </div>
 
           {rows.length === 0
-            ? <div className="dbq-credits-empty">{panelBusy ? '正在读取各账号余额…' : '还没有账号'}</div>
+            ? (
+              <div className="dbq-credits-empty">
+                {panelBusy
+                  ? '正在读取各账号余额…'
+                  : error !== null
+                    // 反例（实际发生过）：请求失败也显示「还没有账号」，把网络
+                    // 错误说成「你没账号」—— 用户看到设置页明明有账号，于是
+                    // 完全无法判断是插件坏了还是自己没号。失败必须说失败。
+                    ? '读取失败，无法列出账号'
+                    : panelData === null
+                      ? '还未读取到数据（点刷新重试）'
+                      : '账户池里还没有账号，先到设置页添加'}
+              </div>
+            )
             : (
               <div className="dbq-credits-table">
                 <div className="dbq-credits-thead">
