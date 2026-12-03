@@ -182,7 +182,9 @@ export function apply(ctx: DoubaoClientContext): void {
         }).register({
           name: 'settings.section',
           id: 'dsh-connect-doubao-pro',
-          order: 40,
+          // 41 而不是 40：与旧版 doubao（order 40）分开，否则两条导航项紧挨着排，
+          // 视觉上就是「两个豆包」。中间隔开一位，一眼能看出是两个不同的插件。
+          order: 41,
           label: () => t('card.navLabel'),
           inject: () => settingsScope === undefined
             ? { t }
