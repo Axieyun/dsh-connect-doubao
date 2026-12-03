@@ -108,8 +108,13 @@ export function DoubaoPoolCard(): ReactElement | null {
     setError(null)
     const next = await fn()
     setBusy(false)
-    if (next !== null) setView(next)
-    else setError('操作失败（写请求被拒或主机未响应）')
+    if (next !== null) {
+      setView(next)
+      // 宿主在 payload 里回报的操作失败（例如扫码未完成）也要显示出来。
+      if (next.error !== undefined && next.error !== '') setError(next.error)
+    } else {
+      setError('操作失败（写请求被拒或主机未响应）')
+    }
   }, [])
 
   const current = view?.accounts.find(a => a.active)
@@ -222,8 +227,9 @@ export function DoubaoPoolCard(): ReactElement | null {
           className="dbq-pool-btn-primary"
           disabled={busy}
           onClick={() => { void act(() => postPool('add')) }}
+          title="会打开一个独立的浏览器窗口用于扫码登录，登录成功后该账号自动加入账户池"
         >
-          + 添加账号（扫码登录新号）
+          {busy ? '扫码登录中…' : '+ 添加账号（打开扫码窗口）'}
         </button>
         <button
           type="button"
@@ -233,6 +239,11 @@ export function DoubaoPoolCard(): ReactElement | null {
           恢复自动选号
         </button>
       </div>
+      {busy && (
+        <div className="dbq-pool-busy">
+          已在浏览器里打开扫码窗口，请在弹窗中完成豆包登录（最长 5 分钟）…
+        </div>
+      )}
 
       {error !== null && <div className="dbq-pool-error">{error}</div>}
       {busy && <div className="dbq-pool-busy">处理中…</div>}

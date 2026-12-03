@@ -812,7 +812,40 @@ export function registerDoubaoPoolRoute(
             break
           }
           case 'add': {
+            // 添加账号 = 真的扫码登录一个新号，而不是只建一个空槽位。
+            //
+            // 之前的实现在这里只 `upsertAccount` 建了个空壳就返回，从未调用
+            // `browserLogin`，于是界面上出现一个永远「未测试」、实际没有任何
+            // 登录态的账号 —— 多账号在功能上根本不成立。这里改成完整流程：
+            //   1. 在独立 browser profile 里开扫码窗口（accountId 隔离 profile）
+            //   2. 扫码成功 → 保存该账号的 dpapi 登录态
+            //   3. 写入账号清单 + 设为激活
+            //   4. 失败 → 不写清单，如实回报原因
             const id = newAccountId()
+            let loginResult
+            try {
+              loginResult = await browserLogin({ accountId: id })
+            } catch (error: unknown) {
+              json(res, 200, { ...poolView(), error: `扫码登录失败：${safeMessage(error)}` })
+              return
+            }
+            if (loginResult.ok !== true || loginResult.pairs === undefined) {
+              json(res, 200, {
+                ...poolView(),
+                error: loginResult.reason ?? '扫码登录未完成',
+              })
+              return
+            }
+            try {
+              saveBrowserCredentials(loginResult.pairs, id)
+            } catch (error: unknown) {
+              json(res, 200, { ...poolView(), error: `登录成功但凭据保存失败：${safeMessage(error)}` })
+              return
+            }
+            invalidateCredentialCache(id)
+            invalidateRenewals()
+            invalidateQuotaCache()
+            invalidateDiscovery()
             upsertAccount({ id, accountName: `账号 ${id.slice(-4)}` })
             setActiveAccount(id)
             json(res, 200, { ...poolView(), addedId: id })

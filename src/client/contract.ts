@@ -396,4 +396,6 @@ export interface DoubaoPoolView {
   accounts: DoubaoPoolAccountView[]
   activeAccountId: string | null
   addedId?: string
+  /** 操作失败原因（例如扫码登录未完成）。成功时不存在。 */
+  error?: string
 }
