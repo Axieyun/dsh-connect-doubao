@@ -39,6 +39,8 @@ import {
 } from './doubao-catalog.ts'
 import { ENABLED_MODEL_IDS_FIELD, effectiveIds, profileDirOf, toolEmulationOf } from './doubao-config.ts'
 import { writeStoredSetting, readStoredSettings, withStoredSettings } from './doubao-store.ts'
+import { ensureDefaultAccount } from './doubao-accounts.ts'
+import { hasBrowserCredentials } from './doubao-auth.ts'
 import { liveModels, invalidateDiscovery, discoverAllCachedModels, refreshDiscovery } from './doubao-discovery.ts'
 import type { DoubaoSettings } from './doubao-config.ts'
 
@@ -246,6 +248,9 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
   // shim/quota/adapter all reach for credentials through the module-level
   // resolver — so the override has to be installed here, not lazily.
   setProfileOverride(profileDirOf(current))
+
+  // 账户池向后兼容迁移：旧版单账号登录态登记为 default 账号（幂等）。
+  ensureDefaultAccount(() => hasBrowserCredentials())
 
   let notifyAdapters = (): void => {}
 

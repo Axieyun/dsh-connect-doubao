@@ -35,6 +35,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { doubaoDataPath } from './doubao-paths.ts'
+import { DEFAULT_ACCOUNT_ID } from './doubao-accounts.ts'
 
 export interface DoubaoCredentials {
   /** Cookie pairs ready for a `Cookie:` header. */
@@ -334,12 +335,22 @@ function dpapiCall(mode: 'protect' | 'unprotect', blob: Buffer): Buffer {
  */
 const BROWSER_CACHE_FILENAME = 'doubao-credentials-browser.dpapi'
 
-function browserCachePath(): string {
-  return doubaoDataPath(BROWSER_CACHE_FILENAME)
+/**
+ * 一个账号的 dpapi 文件路径。
+ *
+ * 默认账号（`default`）用旧文件名 `doubao-credentials-browser.dpapi`，
+ * 保持向后兼容（升级不丢登录态）。其他账号用
+ * `doubao-credentials-browser-<accountId>.dpapi`。
+ */
+function browserCachePath(accountId: string = DEFAULT_ACCOUNT_ID): string {
+  if (accountId === DEFAULT_ACCOUNT_ID) {
+    return doubaoDataPath(BROWSER_CACHE_FILENAME)
+  }
+  return doubaoDataPath(`doubao-credentials-browser-${accountId}.dpapi`)
 }
 
 /** Seal browser-harvested cookies to disk. Throws on a DPAPI failure. */
-export function saveBrowserCredentials(pairs: Map<string, string>): void {
+export function saveBrowserCredentials(pairs: Map<string, string>, accountId: string = DEFAULT_ACCOUNT_ID): void {
   const header = [...pairs.entries()].map(([name, value]) => `${name}=${value}`).join('; ')
   const payload = JSON.stringify({
     savedAt: Date.now(),
@@ -348,17 +359,17 @@ export function saveBrowserCredentials(pairs: Map<string, string>): void {
     pairs: [...pairs.entries()],
   })
   const sealed = dpapiCall('protect', Buffer.from(payload, 'utf8'))
-  mkdirSync(dirname(browserCachePath()), { recursive: true })
-  writeFileSync(browserCachePath(), sealed, { mode: 0o600 })
+  mkdirSync(dirname(browserCachePath(accountId)), { recursive: true })
+  writeFileSync(browserCachePath(accountId), sealed, { mode: 0o600 })
 }
 
 /** Read the sealed browser session along with a failure diagnosis when unusable. */
-function readBrowserCredentials():
+function readBrowserCredentials(accountId: string = DEFAULT_ACCOUNT_ID):
   | { ok: true; credentials: DoubaoCredentials }
   | { ok: false; kind: 'missing' | 'dpapi' | 'incomplete'; reason: string } {
   let sealed: Buffer
   try {
-    sealed = readFileSync(browserCachePath())
+    sealed = readFileSync(browserCachePath(accountId))
   } catch (error: unknown) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code
     if (code === 'ENOENT') {
@@ -416,19 +427,19 @@ function readBrowserCredentials():
 }
 
 /** Read the sealed browser session, or `undefined` when absent/unusable. */
-export function loadBrowserCredentials(): DoubaoCredentials | undefined {
-  const result = readBrowserCredentials()
+export function loadBrowserCredentials(accountId: string = DEFAULT_ACCOUNT_ID): DoubaoCredentials | undefined {
+  const result = readBrowserCredentials(accountId)
   return result.ok ? result.credentials : undefined
 }
 
 /** True when a sealed browser session exists on disk. */
-export function hasBrowserCredentials(): boolean {
-  return loadBrowserCredentials() !== undefined
+export function hasBrowserCredentials(accountId: string = DEFAULT_ACCOUNT_ID): boolean {
+  return loadBrowserCredentials(accountId) !== undefined
 }
 
 /** Drop the sealed session (a re-login always overwrites it). */
-export function clearBrowserCredentials(): void {
-  try { unlinkSync(browserCachePath()) } catch { /* already gone */ }
+export function clearBrowserCredentials(accountId: string = DEFAULT_ACCOUNT_ID): void {
+  try { unlinkSync(browserCachePath(accountId)) } catch { /* already gone */ }
 }
 
 /* ------------------------------------------------------------------ *
@@ -463,7 +474,9 @@ export {
  * ------------------------------------------------------------------ */
 
 const DPAPI_FAILURE_CACHE_TTL_MS = 15_000
-let cached: { at: number; credentials: DoubaoCredentials; ttlMs: number } | undefined
+// 按账号缓存凭证。单账号时代是单值，多账号后每个账号自己的解密缓存，
+// 否则 A 账号的解密结果会被 B 账号复用。
+let cached = new Map<string, { at: number; credentials: DoubaoCredentials; ttlMs: number }>()
 
 /**
  * The session this plugin runs on: the sealed browser sign-in, or a failure that
@@ -476,13 +489,15 @@ let cached: { at: number; credentials: DoubaoCredentials; ttlMs: number } | unde
  * immediately. Missing-file (`ENOENT`) reads are cheap and never cached, so a
  * CLI sign-in is picked up immediately without a restart.
  */
-export function loadDoubaoCredentials(options: { force?: boolean } = {}): DoubaoCredentials {
+export function loadDoubaoCredentials(options: { force?: boolean; accountId?: string } = {}): DoubaoCredentials {
+  const accountId = options.accountId ?? DEFAULT_ACCOUNT_ID
   const now = Date.now()
-  if (!options.force && cached !== undefined && now - cached.at < cached.ttlMs) {
-    return cached.credentials
+  const entry = cached.get(accountId)
+  if (!options.force && entry !== undefined && now - entry.at < entry.ttlMs) {
+    return entry.credentials
   }
 
-  const read = readBrowserCredentials()
+  const read = readBrowserCredentials(accountId)
   const credentials: DoubaoCredentials = read.ok
     ? read.credentials
     : {
@@ -493,18 +508,19 @@ export function loadDoubaoCredentials(options: { force?: boolean } = {}): Doubao
       }
 
   if (read.ok) {
-    cached = { at: now, credentials, ttlMs: CREDENTIAL_TTL_MS }
+    cached.set(accountId, { at: now, credentials, ttlMs: CREDENTIAL_TTL_MS })
   } else if (read.kind === 'dpapi') {
-    cached = { at: now, credentials, ttlMs: DPAPI_FAILURE_CACHE_TTL_MS }
+    cached.set(accountId, { at: now, credentials, ttlMs: DPAPI_FAILURE_CACHE_TTL_MS })
   } else {
-    cached = undefined
+    cached.delete(accountId)
   }
   return credentials
 }
 
 /** Drop the in-memory cache. Used by tests and by explicit user refresh. */
-export function invalidateCredentialCache(): void {
-  cached = undefined
+export function invalidateCredentialCache(accountId?: string): void {
+  if (accountId === undefined) cached = new Map()
+  else cached.delete(accountId)
 }
 
 /**
@@ -517,6 +533,6 @@ export function invalidateCredentialCache(): void {
  * next request say "log in", which is the truth.
  */
 export function clearCredentialCache(): void {
-  cached = undefined
+  cached = new Map()
   clearBrowserCredentials()
 }

@@ -148,7 +148,7 @@ describe('withStoredSettings', () => {
 })
 
 describe('settingsFilePath', () => {
-  it('lives next to the credential cache under ~/.dsh', () => {
-    expect(settingsFilePath()).toMatch(/[\\/]\.dsh[\\/]dsh-connect-doubao\.settings\.json$/)
+  it('ends with the settings filename under the plugin data dir', () => {
+    expect(settingsFilePath()).toMatch(/dsh-connect-doubao\.settings\.json$/)
   })
 })

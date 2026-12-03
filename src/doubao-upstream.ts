@@ -37,6 +37,13 @@ import {
   type DoubaoCredentials,
 } from './doubao-auth.ts'
 import {
+  beginTurn,
+  currentAccount,
+  recordFailure,
+  nextCandidate,
+  poolMembers,
+} from './doubao-pool-runtime.ts'
+import {
   CHAT_AGENT_MODE,
   TASK_AGENT_MODE,
   CREATION_BLOCK_TYPE,
@@ -1732,14 +1739,24 @@ export async function streamChat(
   const wanted = taskModeEnabled(options)
   // `forceRelay` is a parameter rather than a process.env toggle so a rescue
   // cannot leak into a concurrent turn (or into the user's next one).
+  //
+  // 账户池：当池里有账号时，用当前池账号的凭证；否则退回单账号的默认凭证。
+  // 这样单账号（default）行为不变，多账号时每次请求用选出的账号。
   const call = (taskMode: boolean, forceRelay = false): Promise<DoubaoChatResult> => {
     const useRelay = !taskMode
       && options.skill === undefined
       && options.modelKey !== DOUBAO_IMAGE_MODEL_ID
       && (forceRelay || browserRelayEnabled())
+    const pooled = currentAccount()
+    const pooledCredentials = pooled !== undefined
+      ? loadDoubaoCredentials({ accountId: pooled.id })
+      : undefined
+    const effectiveCredentials = options.credentials ?? pooledCredentials
+    // exactOptionalPropertyTypes：credentials 是可选字段，undefined 不能显式传入。
+    const credField = effectiveCredentials === undefined ? {} : { credentials: effectiveCredentials }
     const execute = (): Promise<DoubaoChatResult> => useRelay
-      ? streamOnce(prompt, { ...options, callbacks: wrapped, taskMode, forceRelay })
-      : streamOnce(prompt, { ...options, callbacks: wrapped, taskMode })
+      ? streamOnce(prompt, { ...options, ...credField, callbacks: wrapped, taskMode, forceRelay })
+      : streamOnce(prompt, { ...options, ...credField, callbacks: wrapped, taskMode })
     return useRelay ? execute() : runNodeCall(execute, options.signal)
   }
   /**
@@ -1782,9 +1799,33 @@ export async function streamChat(
         : error
     }
   }
+  // 账户池 failover 编排。
+  // 一轮开始先清「已试过」集合；池为空时走原单账号逻辑（beginTurn 是无害的）。
+  beginTurn()
+  const poolSize = poolMembers().length
+  // 只有「多于一个账号」才启用换号；单账号（0 或 1 个）保持原行为不变。
+  const canFailover = poolSize > 1
+
   try {
     return await call(wanted)
   } catch (error) {
+    const kind = error instanceof DoubaoUpstreamError ? classifyDoubaoFailure(error) : undefined
+    const active = currentAccount()
+    // 账号级失败（额度用尽 / 登录失效 / 网络 / 上游），且池里还有别的账号可换。
+    if (canFailover && active !== undefined && kind !== undefined && isPoolFailoverKind(kind)) {
+      recordFailure(active.id, kind)
+      const next = nextCandidate()
+      if (next !== undefined) {
+        process.stderr.write(`[pool] 账号 ${active.accountName || active.id} 失败（${kind}），换到 ${next.accountName || next.id}\n`)
+        try {
+          return await call(wanted)
+        } catch (failoverError) {
+          // 换号后仍失败：记录并让外层 rescue 逻辑处理，不再无限换号。
+          const fk = failoverError instanceof DoubaoUpstreamError ? classifyDoubaoFailure(failoverError) : undefined
+          if (fk !== undefined && isPoolFailoverKind(fk)) recordFailure(next.id, fk)
+        }
+      }
+    }
     const taskRuntimeMissing = error instanceof DoubaoUpstreamError &&
       (error.code === CODE_TASK_RUNTIME_UNAVAILABLE || /agent_err_real_answer/.test(error.message))
     if (!wanted || !taskRuntimeMissing || emittedText) return await rescueThroughOfficialPage(error)
@@ -1793,6 +1834,29 @@ export async function streamChat(
     } catch (plainError) {
       return await rescueThroughOfficialPage(plainError)
     }
+  }
+}
+
+/**
+ * 是否「账号级」失败，值得换号。
+ *
+ * 额度用尽、登录失效、网络、上游是账号级的；内容审核、上下文超限、风控滑块
+ * 是「这条消息/这个环境」的问题，换号无用。
+ */
+function isPoolFailoverKind(kind: DoubaoErrorKind): boolean {
+  switch (kind) {
+    case 'quota_exhausted':
+    case 'session_dead':
+    case 'network':
+    case 'upstream':
+      return true
+    case 'rate_limited':
+    case 'content_blocked':
+    case 'context_overflow':
+    case 'task_runtime_unavailable':
+      return false
+    default:
+      return false
   }
 }
 
