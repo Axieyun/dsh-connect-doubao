@@ -329,7 +329,9 @@ function jsonDeepEqual(left: unknown, right: unknown): boolean {
 function buildRunCodeProgram(
   operations: readonly Record<string, unknown>[],
   normalizePath: (value: unknown) => string | undefined,
-  types: readonly unknown[],
+  // 保留但未使用：上游下发过一份类型清单，当前实现只按 operation.type 分支，
+  // 不消费这份清单。删除它会牵动调用方签名，收益不抵风险。
+  _types: readonly unknown[],
 ): string | undefined {
   const lines: string[] = []
   for (const operation of operations) {

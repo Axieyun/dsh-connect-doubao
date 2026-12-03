@@ -90,11 +90,6 @@ export function setProfileOverride(raw: string | undefined): void {
   manualOverride = resolved
 }
 
-/** The active override after validation, or `undefined`. */
-export function currentProfileOverride(): string | undefined {
-  return manualOverride
-}
-
 /** A directory is a profile only if the cookie jar is really there. */
 export function looksLikeProfile(dir: string): boolean {
   return existsSync(join(dir, 'Default', 'Network', 'Cookies'))

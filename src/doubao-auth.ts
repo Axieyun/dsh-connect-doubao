@@ -94,11 +94,6 @@ export const REQUIRED_COOKIE_NAMES = [
  * Windows DPAPI
  * ------------------------------------------------------------------ */
 
-interface DataBlob {
-  cbData: number
-  pbData: Buffer
-}
-
 /**
  * Absolute path to Windows PowerShell, or the bare name as a last resort.
  *

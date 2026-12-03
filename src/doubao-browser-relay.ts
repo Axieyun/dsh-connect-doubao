@@ -19,7 +19,6 @@ import { doubaoDataPath } from './doubao-paths.ts'
 
 const DEFAULT_PORT = 9333
 const DEFAULT_TIMEOUT_MS = 120_000
-const CHAT_PATH = '/chat/completion'
 const CHAT_URL = 'https://www.doubao.com/chat/'
 
 interface RelayConfig {

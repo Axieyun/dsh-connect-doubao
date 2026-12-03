@@ -27,12 +27,10 @@ import { invalidateRenewals, fetchAccountDisplayName, probeAccount } from './dou
 import type { DoubaoCatalogEntry } from './doubao-catalog.ts'
 import type { DoubaoStatsView } from './doubao-stats.ts'
 import {
-  poolMembers,
   currentAccount,
   setActiveAccount,
   setManualOrder,
   nextCandidate,
-  recordFailure,
   forgetAccount,
 } from './doubao-pool-runtime.ts'
 import { readPoolProbes, writePoolProbes } from './doubao-pool-store.ts'

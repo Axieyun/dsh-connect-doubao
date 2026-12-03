@@ -33,7 +33,6 @@ import {
   findDoubaoUserDataDir,
   loadDoubaoCredentials,
   CORE_AUTH_COOKIE_NAMES,
-  REQUIRED_COOKIE_NAMES,
   type DoubaoCredentials,
 } from './doubao-auth.ts'
 import {
@@ -47,7 +46,6 @@ import {
   CHAT_AGENT_MODE,
   TASK_AGENT_MODE,
   CREATION_BLOCK_TYPE,
-  DOUBAO_CONTEXT_WINDOW,
   DOUBAO_IMAGE_MODEL_ID,
   type DoubaoSkillName,
   findDoubaoModel,
@@ -789,28 +787,6 @@ export function parseFrames(buffer: string): { frames: StreamFrame[]; rest: stri
 }
 
 /**
- * Collect assistant text and routing metadata from a decoded frame payload.
- *
- * Doubao nests message content in several differently-shaped envelopes
- * depending on the event, so this walks any `text` field it finds rather than
- * assuming one fixed path.
- */
-function harvestText(node: unknown, into: { out: string[] }): void {
-  if (Array.isArray(node)) {
-    for (const item of node) harvestText(item, into)
-    return
-  }
-  if (node === null || typeof node !== 'object') return
-  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-    if ((key === 'text' || key === 'content' || key === 'delta') && typeof value === 'string') {
-      into.out.push(value)
-    } else {
-      harvestText(value, into)
-    }
-  }
-}
-
-/**
  * Collect answer text and thinking text, separated by block ownership.
  *
  * A deep-think reply carries a `block_type: 10040` container (the visible
@@ -1547,9 +1523,7 @@ async function streamOnce(
   let result: DoubaoChatResult | undefined
   let streamError: unknown
   try {
-    result = await consumeStream(response, options.callbacks, {
-      harvestNotifyText: isTask,
-    })
+    result = await consumeStream(response, options.callbacks)
   } catch (error) {
     streamError = error
   } finally {
@@ -1909,7 +1883,6 @@ export function applyRenewals(header: string): string {
 async function consumeStream(
   response: Response,
   callbacks?: StreamCallbacks,
-  options: { harvestNotifyText?: boolean } = {},
 ): Promise<DoubaoChatResult> {
   const reader = response.body?.getReader()
   if (!reader) throw new DoubaoUpstreamError('Doubao returned an empty response body.')
@@ -1928,7 +1901,6 @@ async function consumeStream(
   let messageId: string | undefined
   let model: string | undefined
   let thinking = false
-  let reasoningText: string | undefined
   let lastEventId: string | undefined
   let ended = false
   /**

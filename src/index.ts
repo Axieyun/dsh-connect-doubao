@@ -32,21 +32,18 @@ import type { WebServerLike } from './doubao-status.ts'
 import {
   DOUBAO_CONTEXT_WINDOW,
   DOUBAO_MAX_TOKENS,
-  DOUBAO_MODELS,
   DOUBAO_PROVIDER,
   DOUBAO_PROVIDER_DISPLAY_NAME,
-  discoverDoubaoModels,
   enabledModelsOf,
 } from './doubao-catalog.ts'
-import { ENABLED_MODEL_IDS_FIELD, effectiveIds, profileDirOf, toolEmulationOf } from './doubao-config.ts'
+import { effectiveIds, profileDirOf, toolEmulationOf } from './doubao-config.ts'
 import { writeStoredSetting, readStoredSettings, withStoredSettings } from './doubao-store.ts'
 import { ensureDefaultAccount } from './doubao-accounts.ts'
 import { hasBrowserCredentials } from './doubao-auth.ts'
-import { liveModels, invalidateDiscovery, discoverAllCachedModels, refreshDiscovery } from './doubao-discovery.ts'
+import { liveModels, refreshDiscovery } from './doubao-discovery.ts'
 import type { DoubaoSettings } from './doubao-config.ts'
 
 export const PLUGIN_ID = 'dsh-connect-doubao-pro'
-export const PLUGIN_NAME = 'DSH Connect Doubao Pro'
 
 /**
  * Diagnostic trail for the settings-presentation registration.
@@ -127,16 +124,6 @@ export {
 } from './doubao-status.ts'
 // `Config` is re-exported (not redefined) from './doubao-config.ts' above: the
 // Loader needs it as a real schemastery schema on this entry module.
-
-/**
- * Settings namespace for this provider's configurable entry.
- *
- * DEPRECATED as a name to use: the Host resolves a provider's namespace by
- * EXACT match against the Loader entry id, which a profile chooses. Use
- * {@link settingsNamespaceOf}, which reads the entry the Loader actually made.
- * Kept as a documented fallback for hosts that expose no entry id.
- */
-export const DOUBAO_SETTINGS_NS = 'llm:doubao-pro'
 
 /**
  * Minimal structural type for the context this plugin touches.

@@ -336,20 +336,6 @@ export function requestOptions(
 }
 
 /**
- * Render generated images as Markdown so they survive a text-only transport.
- *
- * The OpenAI surface pi-ai speaks has no image part on the assistant side, so
- * the URL in text is what reaches the user — and it is also what makes the
- * Harness able to download the file afterwards.
- */
-export function imageMarkdown(images: readonly DoubaoImage[]): string {
-  if (images.length === 0) return ''
-  return images
-    .map((image, i) => `![豆包生图 ${i + 1}](${markdownSafeUrl(image.url)})`)
-    .join('\n\n')
-}
-
-/**
  * IMAGEGEN_LOCAL_FILE: download the picture and reference it locally.
  *
  * The Harness renders local files reliably; a signed CDN URL in Markdown shows

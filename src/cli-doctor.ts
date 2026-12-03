@@ -23,10 +23,9 @@ import {
   CORE_AUTH_COOKIE_NAMES,
   REQUIRED_COOKIE_NAMES,
   listDoubaoProfiles,
-  PROFILE_ENV,
 } from './doubao-auth.ts'
 import { probeAccount, clearRiskCircuit, classifyDoubaoFailure, DoubaoUpstreamError } from './doubao-upstream.ts'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { doubaoDataPath } from './doubao-paths.ts'
 import { browserRelayAvailable, openOfficialChat } from './doubao-browser-relay.ts'

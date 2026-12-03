@@ -55,15 +55,6 @@ export function resolveDoubaoDataDir(env: NodeJS.ProcessEnv = process.env): stri
 }
 
 /**
- * The legacy location: the plugin's old files, before the migration.
- *
- * Used only to MIGRATE them forward; new reads and writes never go here.
- */
-export function legacyDoubaoDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(homedir(), DSH_HOME_DIR_NAME)
-}
-
-/**
  * Resolve a plugin-owned file path.
  *
  * Every consumer of a plugin-owned file MUST go through here (or through a
