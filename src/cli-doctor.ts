@@ -27,8 +27,8 @@ import {
 } from './doubao-auth.ts'
 import { probeAccount, clearRiskCircuit, classifyDoubaoFailure, DoubaoUpstreamError } from './doubao-upstream.ts'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
+import { doubaoDataPath } from './doubao-paths.ts'
 import { browserRelayAvailable, openOfficialChat } from './doubao-browser-relay.ts'
 import { captureBrowserFingerprint, readBrowserFingerprint, writeBrowserFingerprint } from './doubao-auth-browser.ts'
 import { fetchQuota, findWindow, formatDuration, millisUntilReset } from './doubao-quota.ts'
@@ -307,7 +307,7 @@ export { classifyDoubaoFailure, DoubaoUpstreamError }
  */
 /** Where the relay switch lives; the module reads this same file per request. */
 function relayConfigPath(): string {
-  return join(homedir(), '.dsh', 'doubao-browser-relay.json')
+  return doubaoDataPath('doubao-browser-relay.json')
 }
 
 /** Merge the switch into the existing config so a port/timeout survives. */

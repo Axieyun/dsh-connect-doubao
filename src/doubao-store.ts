@@ -31,8 +31,8 @@
  */
 import { readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs'
 import { mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
+import { doubaoDataPath } from './doubao-paths.ts'
 import {
   ENABLED_MODEL_IDS_FIELD,
   PROFILE_DIR_FIELD,
@@ -44,7 +44,7 @@ import {
 
 /** Absolute path of the settings file. Mirrors where the credential cache lives. */
 export function settingsFilePath(): string {
-  return join(homedir(), '.dsh', 'dsh-connect-doubao.settings.json')
+  return doubaoDataPath('dsh-connect-doubao.settings.json')
 }
 
 /** The subset of a config blob this plugin can persist. */

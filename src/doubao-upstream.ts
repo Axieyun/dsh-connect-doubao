@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { hostname, homedir, tmpdir } from 'node:os'
+import { doubaoDataPath } from './doubao-paths.ts'
 import {
   browserRelayAvailable,
   browserRelayChat,
@@ -133,7 +134,7 @@ let warnedMissingFingerprint = false
 function browserFingerprint(): DoubaoBrowserFingerprint | null {
   if (cachedBrowserFingerprint !== undefined) return cachedBrowserFingerprint
   try {
-    const path = join(homedir(), '.dsh', 'doubao-browser-fingerprint.json')
+    const path = doubaoDataPath('doubao-browser-fingerprint.json')
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as DoubaoBrowserFingerprint
     cachedBrowserFingerprint = parsed && typeof parsed === 'object' ? parsed : null
   } catch {
@@ -1372,7 +1373,7 @@ async function runToolLocalResponder(
             + ' reason=' + (mapped.reason ?? '(none)') + '\n'
           process.stderr.write(line)
           try {
-            appendFileSync(join(homedir(), '.dsh', 'doubao-task.log'), line)
+            appendFileSync(doubaoDataPath('doubao-task.log'), line)
           } catch {
             /* diagnostics must never break the request */
           }
@@ -1595,7 +1596,7 @@ function envDuration(name: string, fallback: number): number {
 
 function riskStatePath(): string {
   return process.env.DSH_DOUBAO_RISK_STATE_PATH
-    ?? join(homedir(), '.dsh', 'doubao-risk-circuit.json')
+    ?? doubaoDataPath('doubao-risk-circuit.json')
 }
 
 function readRiskState(): RiskCircuitState | undefined {

@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { doubaoDataPath } from './doubao-paths.ts'
 /**
  * Loopback shim for the Doubao route.
  *
@@ -361,7 +361,7 @@ export function imageMarkdown(images: readonly DoubaoImage[]): string {
  */
 export async function imageMarkdownLocal(images: readonly DoubaoImage[]): Promise<string> {
   if (images.length === 0) return ''
-  const dir = join(homedir(), '.dsh', 'doubao-images')
+  const dir = doubaoDataPath('doubao-images')
   const parts: string[] = []
   for (const [i, image] of images.entries()) {
     const fallback = `![豆包生图 ${i + 1}](${markdownSafeUrl(image.url)})`
@@ -1299,7 +1299,7 @@ export function createDoubaoShim(options: DoubaoShimOptions = {}): DoubaoShim {
           + `RAW=${raw}\n${prompt.slice(0, 2000)}\n---\n`
         process.stderr.write(line)
         try {
-          appendFileSync(join(homedir(), '.dsh', 'doubao-prompt.log'), line)
+          appendFileSync(doubaoDataPath('doubao-prompt.log'), line)
         } catch {
           /* diagnostics must never break the request */
         }

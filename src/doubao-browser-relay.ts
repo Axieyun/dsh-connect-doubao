@@ -13,9 +13,9 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { browserProfileDir, findBrowser, openSocket, type SocketLike } from './doubao-auth-browser.ts'
+import { doubaoDataPath } from './doubao-paths.ts'
 
 const DEFAULT_PORT = 9333
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -51,7 +51,7 @@ interface CdpMessage {
 
 function config(): RelayConfig {
   try {
-    const path = join(homedir(), '.dsh', 'doubao-browser-relay.json')
+    const path = doubaoDataPath('doubao-browser-relay.json')
     return JSON.parse(readFileSync(path, 'utf8')) as RelayConfig
   } catch {
     return {}
@@ -163,7 +163,7 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 function debug(message: string): void {
   if (process.env.DSH_DOUBAO_RELAY_DEBUG !== '1') return
   try {
-    appendFileSync(join(homedir(), '.dsh', 'doubao-relay-debug.log'), `${new Date().toISOString()} ${message}\n`)
+    appendFileSync(doubaoDataPath('doubao-relay-debug.log'), `${new Date().toISOString()} ${message}\n`)
   } catch { /* diagnostics never break a turn */ }
 }
 
