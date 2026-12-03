@@ -2544,3 +2544,32 @@ export async function probeAccount(credentials: DoubaoCredentials): Promise<{ ok
     return { ok: false, detail: (error as Error).message }
   }
 }
+
+/**
+ * 取豆包账号的真实显示名（昵称），供账户池给每个账号命名。
+ *
+ * 账户池原来只写 `账号 ab12` 这种 id 片段，用户根本分不清哪个号是哪个。
+ * 这里读 `/passport/account/info/v2` 的 `data.name` —— 那是豆包自己的账号昵称。
+ *
+ * 永不抛异常：拿不到名字时返回 undefined，调用方回退到 id 片段。
+ * 不消耗推理额度（与 {@link probeAccount} 同一个只读接口）。
+ *
+ * @param credentials - 该账号解出的登录态
+ * @returns 昵称，或 undefined（未登录 / 网络失败 / 上游没给名字）
+ */
+export async function fetchAccountDisplayName(credentials: DoubaoCredentials): Promise<string | undefined> {
+  if (!credentials.ok) return undefined
+  const url = buildQueryUrl(ACCOUNT_ENDPOINT)
+  const headers = buildHeaders(credentials)
+  delete headers['content-type']
+  delete headers['last-event-id']
+  try {
+    const response = await fetch(url, { method: 'GET', headers })
+    if (!response.ok) return undefined
+    const payload = (await response.json()) as { data?: { name?: unknown } }
+    const name = payload.data?.name
+    return typeof name === 'string' && name.trim() !== '' ? name.trim() : undefined
+  } catch {
+    return undefined
+  }
+}

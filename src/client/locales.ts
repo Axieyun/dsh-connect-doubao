@@ -46,7 +46,7 @@ export const zh = {
   'account.exhausted': '额度已用尽：等待窗口重置，或在豆包客户端查看「订阅与额度管理」',
   'account.network': '连接豆包失败：请检查网络后重试',
   'account.unknown': '状态未知',
-  'account.profile': '配置目录',
+  'account.profile': '豆包客户端安装目录（只读探测，非本插件数据）',
 
   'models.title': '模型',
   'models.enabledCount': '已启用 {count} ↑',
@@ -159,7 +159,7 @@ export const en: Record<DoubaoCardKey, string> = {
   'account.exhausted': 'Quota exhausted: wait for the window to reset, or check subscription management in the Doubao app',
   'account.network': 'Could not reach Doubao: check the network and retry',
   'account.unknown': 'Status unknown',
-  'account.profile': 'Profile path',
+  'account.profile': 'Doubao client install dir (read-only probe; not this plugin’s data)',
 
   'models.title': 'Models',
   'models.enabledCount': '{count} enabled ↑',

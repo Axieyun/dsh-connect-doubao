@@ -194,6 +194,14 @@ export function DoubaoPoolCard(): ReactElement | null {
                 </span>
                 <span className="dbq-pool-col-cool">{formatRecovery(account.recoversInMs)}</span>
                 <span className="dbq-pool-col-actions">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title="从豆包账号信息接口拉取该账号的真实昵称"
+                    onClick={() => { void act(() => postPool('rename', { accountId: account.id })) }}
+                  >
+                    刷新昵称
+                  </button>
                   {!account.active && (
                     <button
                       type="button"

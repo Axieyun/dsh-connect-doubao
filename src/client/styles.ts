@@ -382,7 +382,7 @@ export const DOUBAO_CARD_CSS = `
 }
 .dbq-pool-thead, .dbq-pool-row {
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) 68px 112px;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.5fr) 58px 186px;
   align-items: center;
   column-gap: 10px;
   padding: 9px 12px;
@@ -450,8 +450,8 @@ export const DOUBAO_CARD_CSS = `
 .dbq-pool-busy { font-size: 11px; color: #9aa0a6; }
 
 /* 窄容器：收起冷却列与状态详情 */
-@container (max-width: 480px) {
-  .dbq-pool-thead, .dbq-pool-row { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.2fr) 100px; }
+@container (max-width: 520px) {
+  .dbq-pool-thead, .dbq-pool-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) 178px; }
   .dbq-pool-col-cool { display: none; }
   .dbq-pool-status-detail { display: none; }
 }

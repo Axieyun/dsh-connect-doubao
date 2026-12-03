@@ -23,7 +23,7 @@ import {
 import { browserLogin } from './doubao-auth-browser.ts'
 import { doubaoCatalogEntries, type DoubaoModelInfo } from './doubao-catalog.ts'
 import { invalidateDiscovery } from './doubao-discovery.ts'
-import { invalidateRenewals } from './doubao-upstream.ts'
+import { invalidateRenewals, fetchAccountDisplayName } from './doubao-upstream.ts'
 import type { DoubaoCatalogEntry } from './doubao-catalog.ts'
 import type { DoubaoStatsView } from './doubao-stats.ts'
 import {
@@ -846,7 +846,14 @@ export function registerDoubaoPoolRoute(
             invalidateRenewals()
             invalidateQuotaCache()
             invalidateDiscovery()
-            upsertAccount({ id, accountName: `账号 ${id.slice(-4)}` })
+            // 用豆包账号的真实昵称命名，而不是 `账号 ab12` 这种 id 片段 ——
+            // 否则用户根本分不清列表里哪个号是哪个。拿不到昵称时回退到 id 片段。
+            const fresh = loadDoubaoCredentials({ accountId: id, force: true })
+            const displayName = await fetchAccountDisplayName(fresh)
+            upsertAccount({
+              id,
+              accountName: displayName ?? `账号 ${id.slice(-4)}`,
+            })
             setActiveAccount(id)
             json(res, 200, { ...poolView(), addedId: id })
             deps.onChanged?.()
@@ -859,6 +866,24 @@ export function registerDoubaoPoolRoute(
             }
             removeAccount(accountId)
             forgetAccount(accountId)
+            break
+          }
+          case 'rename': {
+            // 把一个已有账号的显示名刷新成豆包账号的真实昵称。
+            // 用于：早期版本用 `账号 ab12` 建的账号，或用户在豆包那边改了昵称。
+            if (accountId === undefined) { json(res, 400, { error: 'accountId required' }); return }
+            const cred = loadDoubaoCredentials({ accountId, force: true })
+            const realName = await fetchAccountDisplayName(cred)
+            if (realName === undefined) {
+              json(res, 200, { ...poolView(), error: '拿不到该账号的昵称（登录态可能已失效，请重新登录）' })
+              return
+            }
+            const existing = readAccountRoster().find(a => a.id === accountId)
+            upsertAccount({
+              id: accountId,
+              accountName: realName,
+              ...(existing?.default === true ? { default: true } : {}),
+            })
             break
           }
           case 'order': {
