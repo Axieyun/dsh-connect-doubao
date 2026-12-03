@@ -49,6 +49,7 @@ import type {
 import type { DoubaoCardKey, Translate } from './locales.ts'
 import { DOUBAO_CARD_CSS } from './styles.ts'
 import { setDoubaoCatalogSnapshot } from './DoubaoCatalogStore.ts'
+import { DoubaoPoolCard } from './DoubaoPoolCard.tsx'
 
 /**
  * How often the quota is re-read while the card is on screen.
@@ -972,6 +973,11 @@ export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
         {quota === undefined && quotaFetchError !== null && (
           <div className="dbq-profile">{quotaFetchError}</div>
         )}
+      </div>
+
+      {/* ---- account pool ---------------------------------------- */}
+      <div className="dbq-section">
+        <DoubaoPoolCard />
       </div>
 
       {/* ---- session --------------------------------------------- */}

@@ -346,4 +346,35 @@ export const DOUBAO_CARD_CSS = `
   border-top: 0.5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, 0.2));
   padding-top: 6px;
 }
+
+/* ---- account pool --------------------------------------------- */
+.dbq-pool { display: flex; flex-direction: column; gap: 10px; }
+.dbq-pool-head { display: flex; align-items: baseline; justify-content: space-between; }
+.dbq-pool-title { font-size: 13px; font-weight: 600; color: #e8eaed; }
+.dbq-pool-count { font-size: 11px; color: #9aa0a6; }
+.dbq-pool-empty { font-size: 12px; color: #9aa0a6; }
+.dbq-pool-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dbq-pool-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 10px; border: 1px solid #262b33; border-radius: 8px;
+  background: rgba(255, 255, 255, .02);
+}
+.dbq-pool-row-active { border-color: #4a9eff; background: rgba(74, 158, 255, .08); }
+.dbq-pool-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dbq-pool-name { font-size: 12px; font-weight: 600; color: #e8eaed; }
+.dbq-pool-status { font-size: 11px; color: #9aa0a6; }
+.dbq-pool-row-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.dbq-pool-row-actions button, .dbq-pool-controls button {
+  font-size: 11px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid #3a3f47; background: #20242b; color: #e8eaed;
+}
+.dbq-pool-row-actions button:hover:not(:disabled), .dbq-pool-controls button:hover:not(:disabled) {
+  border-color: #4a9eff; background: #262c35;
+}
+.dbq-pool-row-actions button:disabled, .dbq-pool-controls button:disabled {
+  opacity: .45; cursor: not-allowed;
+}
+.dbq-pool-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.dbq-pool-error { font-size: 11px; color: #ff8a80; }
+.dbq-pool-busy { font-size: 11px; color: #9aa0a6; }
 `

@@ -371,3 +371,29 @@ export function formatCompactTokens(value: number): string {
   if (value >= 10_000) return `${(value / 1_000).toFixed(1)}k`
   return Math.round(value).toLocaleString('en-US')
 }
+
+/* ------------------------------------------------------------------ *
+ * Account pool
+ * ------------------------------------------------------------------ */
+
+/** Host route serving the account pool (list / select / add / remove). */
+export const DOUBAO_POOL_PATH = '/plugins/dsh-connect-doubao/pool'
+
+/** One pool account as the card sees it. No credential of any kind. */
+export interface DoubaoPoolAccountView {
+  id: string
+  accountName: string
+  default: boolean
+  active: boolean
+  excludedBy: string | null
+  recoversInMs: number | null
+  outcome: string | null
+  message: string | null
+}
+
+/** The pool payload `GET|POST {DOUBAO_POOL_PATH}` returns. */
+export interface DoubaoPoolView {
+  accounts: DoubaoPoolAccountView[]
+  activeAccountId: string | null
+  addedId?: string
+}
