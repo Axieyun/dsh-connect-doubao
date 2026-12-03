@@ -233,7 +233,7 @@ export const en: Record<DoubaoCardKey, string> = {
 }
 
 /** Locale namespace registered by the browser-plugin entry. */
-export const NAMESPACE = 'settings.doubao'
+export const NAMESPACE = 'settings.doubao-pro'
 
 /**
  * `t` as the card receives it from `ctx.locale.bind(namespace)`.

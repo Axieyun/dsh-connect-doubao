@@ -31,7 +31,7 @@ import { readFileSync } from 'node:fs'
 export const DOUBAO_PROVIDER = 'doubao-pro'
 
 /** Shown in the DSH model picker. */
-export const DOUBAO_PROVIDER_DISPLAY_NAME = '豆包（Doubao）'
+export const DOUBAO_PROVIDER_DISPLAY_NAME = '豆包 Pro（Doubao Pro）'
 
 /**
  * How much context a Doubao conversation holds, in tokens.

@@ -36,8 +36,8 @@ import type { DoubaoCardKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
-    /** Doubao plugin card copy. */
-    'settings.doubao': DoubaoCardKey
+    /** Doubao Pro plugin card copy. */
+    'settings.doubao-pro': DoubaoCardKey
   }
 }
 
@@ -89,10 +89,12 @@ export function apply(ctx: DoubaoClientContext): void {
       // host does, as an include. ASK the mirror rather than guessing — the Host
       // resolves a provider's namespace by exact match, so a wrong guess binds
       // the card to a namespace nothing serves and the write path is dead.
+      // 精确匹配：只认带 -pro 的命名空间，避免绑到同机并存的旧版 doubao。
+      // 匹配规则：ns 等于本插件 id，或以 doubao-pro 结尾（host 可能加前缀）。
       let ns = 'dsh-connect-doubao-pro'
       try {
         const namespaces = forms.describe().getSnapshot().view?.namespaces ?? []
-        const served = namespaces.find(entry => entry.ns === ns || /doubao/i.test(entry.ns))
+        const served = namespaces.find(entry => entry.ns === ns || /doubao-pro/i.test(entry.ns))
         if (served !== undefined) ns = served.ns
       } catch {
         // Mirror not populated yet: the declared id is still correct.
