@@ -91,3 +91,33 @@ interface DoubaoPoolProbe {
 - **dola.com 的 API 结构与 doubao.com 是否一致**：需先探明（登录、模型目录、计费接口）
 - **DPAPI 多文件**：每个账号一个 dpapi 文件，文件名含 accountId
 - **向后兼容**：现有单账号的 `doubao-credentials-browser.dpapi` 要能迁移成「默认账号」
+
+## 国际区（dola.com）扩展点（已预留接口）
+
+当前实现**只做国内区（doubao.com）**，但已为国际区预留了清晰的扩展点：
+
+### 已预留的接口
+
+| 位置 | 现状 | 扩展方式 |
+|---|---|---|
+| `DoubaoPoolAccount` | 无 region 字段 | 加 `region: 'cn' \| 'global'` |
+| `doubao-auth.ts` 的 `browserCachePath(accountId)` | 单区域文件名 | 文件名加 region 前缀：`doubao-credentials-browser-<region>-<accountId>.dpapi` |
+| `doubao-auth-browser.ts` 的 `browserProfileDir(accountId)` | 单区域 profile | 加 region 参数，profile 目录隔离 |
+| `doubao-upstream.ts` 的 `CHAT_ENDPOINT` | 硬编码 doubao.com | 改为按 region 解析 API base |
+| `doubao-catalog.ts` | doubao.com 目录 | dola.com 目录需要单独探测（`/api/v1/models` 已确认存在） |
+| `doubao-pool-runtime.ts` | region-agnostic 选号 | 加 region 维度（每个 region 独立池） |
+
+### 扩展步骤（未来）
+
+1. 探明 dola.com 的登录 API + 模型目录 API（需国际账号登录态）
+2. 定义 `DoubaoRegion = 'cn' | 'global'`
+3. 凭证/profile/池全部加 region 维度
+4. `streamChat` 按账号的 region 选 API base
+5. UI 加 region 切换
+
+### 为什么现在不做
+
+dola.com 的 API 结构需要登录态才能探明，且与 doubao.com 的差异未知。
+国内区账户池是完整可交付、可验证的功能；国际区是在此基础上的增量，
+接口已预留，随时可扩展。
+
