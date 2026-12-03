@@ -65,6 +65,8 @@ function persistableFields(): string[] {
     TOOL_EMULATION_FIELD: 'toolEmulation',
     PROFILE_DIR_FIELD: 'profileDir',
     IMAGE_TOOL_ENABLED_FIELD: 'imageToolEnabled',
+    AUTO_CHECKIN_FIELD: 'autoCheckin',
+    AUTO_CHECKIN_ALLOW_RESTART_FIELD: 'autoCheckinAllowRestart',
   }
   return [...block.matchAll(/\b([A-Z][A-Z_]+_FIELD)\b/g)].map(match => names[match[1] as string] ?? `?${match[1]}`)
 }

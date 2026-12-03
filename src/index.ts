@@ -37,8 +37,29 @@ import {
   DOUBAO_PROVIDER_DISPLAY_NAME,
   enabledModelsOf,
 } from './doubao-catalog.ts'
-import { effectiveIds, imageToolEnabledOf, profileDirOf, toolEmulationOf } from './doubao-config.ts'
+import {
+  autoCheckinAllowRestartOf,
+  autoCheckinOf,
+  effectiveIds,
+  imageToolEnabledOf,
+  profileDirOf,
+  toolEmulationOf,
+} from './doubao-config.ts'
 import { createDoubaoImageTool } from './doubao-image-tool.ts'
+import {
+  AUTO_CHECKIN_IDLE_MS,
+  DOUBAO_AUTO_CHECKIN_TARGET,
+  autoCheckinWindowOpen,
+  emptyAutoCheckinState,
+  foldAttempt,
+  isDue,
+  localDayKey,
+  pendingTargets,
+  type AutoCheckinRow,
+} from './doubao-auto-checkin.ts'
+import { readAutoCheckinState, writeAutoCheckinState } from './doubao-auto-checkin-store.ts'
+import { doubaoCheckinViaDesktop, doubaoRunning, findDoubaoExe } from './doubao-checkin.ts'
+
 import { writeStoredSetting, readStoredSettings, withStoredSettings } from './doubao-store.ts'
 import { ensureDefaultAccount } from './doubao-accounts.ts'
 import { hasBrowserCredentials } from './doubao-auth.ts'
@@ -211,7 +232,17 @@ export function settingsNamespaceOf(ctx: unknown): string {
  * releases the shim's port, the adapter, the directory entry, the discovery
  * callback and the HTTP routes — nothing outlives the plugin.
  */
-export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabledModelIds: [], toolEmulation: true, profileDir: '', imageToolEnabled: false }): void {
+export function apply(
+  ctx: DoubaoPluginContext,
+  config: DoubaoSettings = {
+    enabledModelIds: [],
+    toolEmulation: true,
+    profileDir: '',
+    imageToolEnabled: false,
+    autoCheckin: false,
+    autoCheckinAllowRestart: false,
+  },
+): void {
   let shim: ReturnType<typeof createDoubaoShim> | undefined
   let adapterRelease: DoubaoAdapterRelease | undefined
   let directoryRelease: (() => void) | undefined
@@ -245,6 +276,105 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
   let notifyAdapters = (): void => {}
 
   const stats = new DoubaoStatsTracker()
+
+  /**
+   * 自动签到。
+   *
+   * 分工照 workbuddy：规则全在 `./doubao-auto-checkin.ts`（纯函数、可单测），
+   * 这里只负责**定时器 + 磁盘**。
+   *
+   * 三条安全约束：
+   *  1. 默认关。领取每日奖励是对账号的真实写入，装在插件里不等于授权它替用户签。
+   *  2. 默认**不打断**用户：只在豆包没在运行时才动手；想允许重启要单独打开
+   *     `autoCheckinAllowRestart`。
+   *  3. 幂等 + 有界重试：走的是和手动按钮同一条 `doubaoCheckinViaDesktop`，
+   *     它先读状态、已签直接返回；失败按退避重试，之后进入慢轮询直到跨天。
+   */
+  let autoCheckinTimer: ReturnType<typeof setTimeout> | undefined
+  let autoCheckinRunning = false
+
+  const scheduleAutoCheckin = (delayMs: number): void => {
+    if (disposed) return
+    if (autoCheckinTimer !== undefined) clearTimeout(autoCheckinTimer)
+    const timer = setTimeout(() => {
+      autoCheckinTimer = undefined
+      void runAutoCheckinTick()
+    }, Math.max(1_000, delayMs))
+    // 后台定时器不该拦住宿主退出
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    autoCheckinTimer = timer
+  }
+
+  const runAutoCheckinTick = async (): Promise<void> => {
+    if (disposed || autoCheckinRunning) return
+    autoCheckinRunning = true
+    try {
+      if (!autoCheckinOf(current)) {
+        // 关着也留慢心跳：用户随时可能在卡片上打开它，而 loader 只广播配置
+        // 变更、不会重跑 apply。
+        scheduleAutoCheckin(AUTO_CHECKIN_IDLE_MS)
+        return
+      }
+      let state = readAutoCheckinState()
+      const pending = pendingTargets(state)
+      if (pending.length === 0 || !isDue(state, pending.length, Date.now())) {
+        scheduleAutoCheckin(AUTO_CHECKIN_IDLE_MS)
+        return
+      }
+      // 豆包独有的那道门：签到要重启桌面端，默认不打断正在运行的实例
+      if (!autoCheckinWindowOpen({
+        doubaoRunning: doubaoRunning(),
+        allowRestart: autoCheckinAllowRestartOf(current),
+      })) {
+        ctx.logger.warn?.('[doubao] 自动签到：豆包正在运行且未授权重启，本轮跳过')
+        scheduleAutoCheckin(AUTO_CHECKIN_IDLE_MS)
+        return
+      }
+      if (findDoubaoExe() === undefined) {
+        const rows: AutoCheckinRow[] = [{
+          accountId: DOUBAO_AUTO_CHECKIN_TARGET,
+          status: 'failed',
+          message: '没找到豆包桌面端',
+        }]
+        writeAutoCheckinState(foldAttempt(state, rows, Date.now(), 1))
+        scheduleAutoCheckin(AUTO_CHECKIN_IDLE_MS)
+        return
+      }
+
+      ctx.logger.warn?.('[doubao] 自动签到：开始')
+      const result = await doubaoCheckinViaDesktop({ claim: true, restore: true })
+      const rows: AutoCheckinRow[] = [{
+        accountId: DOUBAO_AUTO_CHECKIN_TARGET,
+        status: result.state === 'checked_in'
+          ? (result.claimed ? 'claimed' : 'already')
+          : 'failed',
+        ...result.reason === undefined ? {} : { message: result.reason },
+      }]
+      state = foldAttempt(state, rows, Date.now(), 1)
+      writeAutoCheckinState(state)
+      ctx.logger.warn?.(
+        `[doubao] 自动签到结束：${rows[0]?.status ?? 'failed'}`
+        + (result.reason === undefined ? '' : `（${result.reason}）`),
+      )
+      scheduleAutoCheckin(AUTO_CHECKIN_IDLE_MS)
+    } catch (error: unknown) {
+      ctx.logger.error('[doubao] 自动签到异常', error)
+      scheduleAutoCheckin(AUTO_CHECKIN_IDLE_MS)
+    } finally {
+      autoCheckinRunning = false
+    }
+  }
+
+
+
+  // 启动后先等 30 秒：别和 shim / adapter 的初始化抢时间
+  scheduleAutoCheckin(30_000)
+  ctx.effect(() => () => {
+    if (autoCheckinTimer !== undefined) {
+      clearTimeout(autoCheckinTimer)
+      autoCheckinTimer = undefined
+    }
+  })
 
   try {
     shim = createDoubaoShim({
@@ -502,6 +632,12 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
       },
       imageToolEnabled: (target, value) => {
         if (typeof value === 'boolean') target.imageToolEnabled = value
+      },
+      autoCheckin: (target, value) => {
+        if (typeof value === 'boolean') target.autoCheckin = value
+      },
+      autoCheckinAllowRestart: (target, value) => {
+        if (typeof value === 'boolean') target.autoCheckinAllowRestart = value
       },
     }
 

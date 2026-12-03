@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Bilingual copy for the Doubao plugin card.
  *
  * Same key/value system the reference connector uses: one flat key map per
@@ -80,6 +80,12 @@ export const zh = {
   'tools.disabled': '已关闭',
 
   'imageTool.title': '豆包生图（doubao_draw_image）',
+  'autoCheckin.title': '自动签到',
+  'autoCheckin.toggle': '每天自动签到（豆包桌面端）',
+  'autoCheckin.allowRestart': '允许为签到结束正在运行的豆包',
+  'autoCheckin.note': '签到只能通过豆包桌面端完成。关掉下面那个开关时，它只在「豆包没在运行」时才动手：启动它、签到、再关掉，全程不碰你正在用的窗口。失败会按退避重试（30 秒 → 1 分钟 → 2/5/15 分钟），之后慢轮询直到当天签上；跨天自动重置。',
+  'autoCheckin.noInterrupt': '当前设置：不会打断你正在用的豆包。如果你整天都开着豆包，这一天的自动签到可能不会发生。',
+  'autoCheckin.warning': '一次签到会申领当天的额度奖励，这是对你账号的真实写入。',
   'imageTool.toggle': '允许模型调用豆包 Seedream 生图',
   'imageTool.note': '开启后模型可以调用 doubao_draw_image，用你自己的豆包账号出图。走的是和「豆包 生图」模型完全相同的路径（Seedream），所以账号池换号、风控熔断、登录态刷新都一并复用。只支持文生图：没有参考图输入，也不能指定尺寸。',
   'imageTool.warning': '一次生图会消耗你账号的额度。默认关闭就是这个原因 —— 装插件不等于授权模型替你消耗额度。',
@@ -198,6 +204,12 @@ export const en: Record<DoubaoCardKey, string> = {
   'tools.disabled': 'Off',
 
   'imageTool.title': 'Doubao image generation (doubao_draw_image)',
+  'autoCheckin.title': 'Automatic daily check-in',
+  'autoCheckin.toggle': 'Check in automatically every day (Doubao desktop)',
+  'autoCheckin.allowRestart': 'Allow restarting a running Doubao to check in',
+  'autoCheckin.note': 'Check-in only works through the Doubao desktop app. With the switch below off, it only acts while Doubao is NOT running: it launches the app, checks in, and closes it again — never touching a window you are using. Failures retry on a widening backoff (30s → 1m → 2/5/15m), then poll slowly until the day is done; everything resets when the local day rolls over.',
+  'autoCheckin.noInterrupt': 'Current setting: your running Doubao will not be interrupted. If you keep Doubao open all day, that day may not get checked in automatically.',
+  'autoCheckin.warning': 'A check-in claims the daily quota reward, which is a real write on your account.',
   'imageTool.toggle': 'Let the model call Doubao Seedream to draw images',
   'imageTool.note': 'When on, the model can call doubao_draw_image and generate images with your own Doubao account. It uses exactly the same path as the 「豆包 生图」 model (Seedream), so account-pool failover, the risk circuit and sign-in refresh all apply. Text-to-image only: no reference image input, and the size cannot be specified.',
   'imageTool.warning': 'Each generation spends your account quota. That is why it is off by default — installing a plugin is not consent to spend your quota.',

@@ -37,6 +37,10 @@ import {
   toolEmulationOf,
   DOUBAO_IMAGE_TOOL_FIELD,
   imageToolEnabledOf,
+  DOUBAO_AUTO_CHECKIN_FIELD,
+  DOUBAO_AUTO_CHECKIN_ALLOW_RESTART_FIELD,
+  autoCheckinOf,
+  autoCheckinAllowRestartOf,
   formatCountdown,
   formatCompactTokens,
 } from './contract.ts'
@@ -706,6 +710,43 @@ export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
     }
   }, [persistField, t])
 
+  /**
+   * 自动签到开关。
+   *
+   * 两个开关而不是一个，是因为它们回答两个不同的问题：
+   *   autoCheckin              —— 要不要每天自动签
+   *   autoCheckinAllowRestart  —— 允许为它结束正在运行的豆包吗
+   * 第二个默认关：签到要重启桌面端，而用户可能正在用豆包。
+   */
+  const autoCheckinOn = autoCheckinOf(configured)
+  const allowRestartOn = autoCheckinAllowRestartOf(configured)
+  const [autoCheckinError, setAutoCheckinError] = useState<string | null>(null)
+  const onToggleAutoCheckin = useCallback(async (next: boolean): Promise<void> => {
+    setAutoCheckinError(null)
+    try {
+      const committed = autoCheckinOf(await persistField(DOUBAO_AUTO_CHECKIN_FIELD, next))
+      if (committed !== next) {
+        setAutoCheckinError(t('models.saveFailed', { reason: '已写入磁盘，但回读的值与提交的不一致' }))
+      }
+    } catch (error: unknown) {
+      setAutoCheckinError(t('models.saveFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+    }
+  }, [persistField, t])
+
+  const onToggleAllowRestart = useCallback(async (next: boolean): Promise<void> => {
+    setAutoCheckinError(null)
+    try {
+      const committed = autoCheckinAllowRestartOf(
+        await persistField(DOUBAO_AUTO_CHECKIN_ALLOW_RESTART_FIELD, next),
+      )
+      if (committed !== next) {
+        setAutoCheckinError(t('models.saveFailed', { reason: '已写入磁盘，但回读的值与提交的不一致' }))
+      }
+    } catch (error: unknown) {
+      setAutoCheckinError(t('models.saveFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+    }
+  }, [persistField, t])
+
   // ---- session ----------------------------------------------------------
   /**
    * The session, read from its own route.
@@ -1168,6 +1209,50 @@ export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
         </label>
         {imageToolOn && <div className="dbq-note dbq-warn">{t('imageTool.warning')}</div>}
         {imageToolError !== null && <span className="dbq-error">{imageToolError}</span>}
+      </div>
+
+      {/* ---- 自动签到 ---- */}
+      {/*
+        两个开关而不是一个，是因为它们回答两个不同的问题：
+          autoCheckin             —— 要不要每天自动签
+          autoCheckinAllowRestart —— 允许为它结束正在运行的豆包吗
+        第二个默认关：签到要重启桌面端，而用户可能正在用豆包。
+      */}
+      <div className="dbq-section">
+        <div className="dbq-section-title">
+          <span>{t('autoCheckin.title')}</span>
+          <span className="dbq-count">{autoCheckinOn ? t('tools.enabled') : t('tools.disabled')}</span>
+        </div>
+        <div className="dbq-note">{t('autoCheckin.note')}</div>
+        <label className="dbq-model">
+          <input
+            type="checkbox"
+            checked={autoCheckinOn}
+            disabled={!canWrite}
+            onChange={event => void onToggleAutoCheckin(event.currentTarget.checked)}
+          />
+          <span className="dbq-model-main">
+            <span className="dbq-model-name"><span>{t('autoCheckin.toggle')}</span></span>
+          </span>
+        </label>
+        {autoCheckinOn && (
+          <label className="dbq-model">
+            <input
+              type="checkbox"
+              checked={allowRestartOn}
+              disabled={!canWrite}
+              onChange={event => void onToggleAllowRestart(event.currentTarget.checked)}
+            />
+            <span className="dbq-model-main">
+              <span className="dbq-model-name"><span>{t('autoCheckin.allowRestart')}</span></span>
+            </span>
+          </label>
+        )}
+        {autoCheckinOn && !allowRestartOn && (
+          <div className="dbq-note dbq-warn">{t('autoCheckin.noInterrupt')}</div>
+        )}
+        {autoCheckinOn && <div className="dbq-note dbq-warn">{t('autoCheckin.warning')}</div>}
+        {autoCheckinError !== null && <span className="dbq-error">{autoCheckinError}</span>}
       </div>
     </div>
   )

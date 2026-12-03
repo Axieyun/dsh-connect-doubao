@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 豆包每日签到（领额度）：驱动一个真实 Chromium 打开活动页并点击。
  *
  * ## 为什么不用 HTTP 直调
@@ -584,7 +584,7 @@ function isElectronAppDir(dir: string): boolean {
 }
 
 /** 是否有 Doubao 进程在跑。 */
-function doubaoRunning(): boolean {
+export function doubaoRunning(): boolean {
   try {
     const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq Doubao.exe', '/NH'], {
       encoding: 'utf8', timeout: 10_000, windowsHide: true,

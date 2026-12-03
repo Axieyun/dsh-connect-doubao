@@ -1,4 +1,4 @@
-﻿/**
+/**
  * The plugin's OWN settings file.
  *
  * Why this exists instead of the host settings service.
@@ -39,8 +39,12 @@ import {
   TOOL_EMULATION_FIELD,
   enabledIdsOf,
   imageToolEnabledOf,
+  autoCheckinOf,
+  autoCheckinAllowRestartOf,
   profileDirOf,
   IMAGE_TOOL_ENABLED_FIELD,
+  AUTO_CHECKIN_FIELD,
+  AUTO_CHECKIN_ALLOW_RESTART_FIELD,
   type DoubaoSettings,
 } from './doubao-config.ts'
 
@@ -74,6 +78,14 @@ const READ_COERCERS: Readonly<Record<string, (raw: unknown) => unknown>> = {
   },
   imageToolEnabled: (raw) => {
     const value = (raw as { imageToolEnabled?: unknown } | undefined)?.imageToolEnabled
+    return typeof value === 'boolean' ? value : undefined
+  },
+  autoCheckin: (raw) => {
+    const value = (raw as { autoCheckin?: unknown } | undefined)?.autoCheckin
+    return typeof value === 'boolean' ? value : undefined
+  },
+  autoCheckinAllowRestart: (raw) => {
+    const value = (raw as { autoCheckinAllowRestart?: unknown } | undefined)?.autoCheckinAllowRestart
     return typeof value === 'boolean' ? value : undefined
   },
 }
@@ -124,6 +136,9 @@ export function withStoredSettings(config: unknown, path: string = settingsFileP
     profileDir: profileDirOf(config) ?? '',
     // 生图开关默认 false —— 花的是用户额度，缺字段必须读成「未授权」。
     imageToolEnabled: imageToolEnabledOf(config),
+    // 自动签到同理：它是对账号的真实写入，缺字段必须读成「未授权」。
+    autoCheckin: autoCheckinOf(config),
+    autoCheckinAllowRestart: autoCheckinAllowRestartOf(config),
   }
   const stored = readStoredSettings(path)
   return {
@@ -131,6 +146,8 @@ export function withStoredSettings(config: unknown, path: string = settingsFileP
     toolEmulation: stored.toolEmulation ?? base.toolEmulation,
     profileDir: stored.profileDir ?? base.profileDir,
     imageToolEnabled: stored.imageToolEnabled ?? base.imageToolEnabled,
+    autoCheckin: stored.autoCheckin ?? base.autoCheckin,
+    autoCheckinAllowRestart: stored.autoCheckinAllowRestart ?? base.autoCheckinAllowRestart,
   }
 }
 
@@ -151,6 +168,8 @@ export const PERSISTABLE_FIELDS = new Set<string>([
   TOOL_EMULATION_FIELD,
   PROFILE_DIR_FIELD,
   IMAGE_TOOL_ENABLED_FIELD,
+  AUTO_CHECKIN_FIELD,
+  AUTO_CHECKIN_ALLOW_RESTART_FIELD,
 ])
 
 /**
@@ -178,6 +197,10 @@ export function writeStoredSetting(
   } else if (field === TOOL_EMULATION_FIELD) {
     if (typeof value !== 'boolean') throw new Error(`invalid value for ${field}`)
     next.toolEmulation = value
+  } else if (field === AUTO_CHECKIN_FIELD || field === AUTO_CHECKIN_ALLOW_RESTART_FIELD) {
+    if (typeof value !== 'boolean') throw new Error(`invalid value for ${field}`)
+    if (field === AUTO_CHECKIN_FIELD) next.autoCheckin = value
+    else next.autoCheckinAllowRestart = value
   } else if (field === IMAGE_TOOL_ENABLED_FIELD) {
     if (typeof value !== 'boolean') throw new Error(`invalid value for ${field}`)
     next.imageToolEnabled = value

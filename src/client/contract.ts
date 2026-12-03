@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Shared contract between the host routes and the browser card.
  *
  * The types here are a MIRROR of what `src/doubao-status.ts` actually sends.
@@ -442,4 +442,19 @@ export interface DoubaoPoolView {
   manualOrder?: string[]
   /** 本机盐状态：不是 `ok` 时界面要说明设备值是兜底值。 */
   deviceSaltState?: 'ok' | 'absent' | 'unreadable' | 'unwritable'
+}
+/** 自动签到开关的字段名。 */
+export const DOUBAO_AUTO_CHECKIN_FIELD = 'autoCheckin'
+
+/** 「自动签到允许重启豆包」的字段名。 */
+export const DOUBAO_AUTO_CHECKIN_ALLOW_RESTART_FIELD = 'autoCheckinAllowRestart'
+
+/** 读自动签到开关；只有明确的 true 才算开。 */
+export function autoCheckinOf(configured: unknown): boolean {
+  return (configured as { autoCheckin?: unknown } | undefined)?.autoCheckin === true
+}
+
+/** 读「允许重启豆包」；默认 false —— 签到不该擅自打断用户。 */
+export function autoCheckinAllowRestartOf(configured: unknown): boolean {
+  return (configured as { autoCheckinAllowRestart?: unknown } | undefined)?.autoCheckinAllowRestart === true
 }

@@ -342,6 +342,8 @@ export const WRITABLE_FIELDS = new Set<string>([
   'enabledModelIds',
   'toolEmulation',
   'imageToolEnabled',
+  'autoCheckin',
+  'autoCheckinAllowRestart',
 ])
 
 /** Read and parse a JSON request body, bounded. */

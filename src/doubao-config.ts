@@ -68,6 +68,24 @@ export interface DoubaoSettings {
    * 关掉时工具不注册，模型看不见它，也就不会去调。
    */
   imageToolEnabled: boolean
+  /**
+   * 自动签到开关。
+   *
+   * 默认**关**。参考 workbuddy 的判断（它曾明确不做自动签到，后来改成
+   * opt-in）：领取每日奖励是对用户账号的真实写入，不问自取就是插件替主人
+   * 做决定。所以这里只提供开关，用户点一次，它才做。
+   *
+   * 豆包还多一层代价：签到要重启桌面端。所以另有一个
+   * {@link autoCheckinAllowRestart} 决定「能不能打断正在运行的豆包」。
+   */
+  autoCheckin: boolean
+  /**
+   * 自动签到时是否允许结束正在运行的豆包。
+   *
+   * 默认 **false** —— 只在豆包没运行时才自动签（启动它、签完、关掉），
+   * 全程不碰用户正在用的窗口。打开后才会为了签到重启它。
+   */
+  autoCheckinAllowRestart: boolean
 }
 
 /** The settings field holding the tool-emulation switch. */
@@ -75,6 +93,12 @@ export const TOOL_EMULATION_FIELD = 'toolEmulation'
 
 /** The settings field holding the image-generation tool switch. */
 export const IMAGE_TOOL_ENABLED_FIELD = 'imageToolEnabled'
+
+/** 自动签到开关的字段名。 */
+export const AUTO_CHECKIN_FIELD = 'autoCheckin'
+
+/** 「自动签到允许重启豆包」的字段名。 */
+export const AUTO_CHECKIN_ALLOW_RESTART_FIELD = 'autoCheckinAllowRestart'
 
 /** The settings field holding a manually chosen profile directory. */
 export const PROFILE_DIR_FIELD = 'profileDir'
@@ -101,6 +125,16 @@ export function toolEmulationOf(config: unknown): boolean {
 export function imageToolEnabledOf(config: unknown): boolean {
   const value = (config as { imageToolEnabled?: unknown } | undefined)?.imageToolEnabled
   return value === true
+}
+
+/** 自动签到开关；默认 **false**（见 DoubaoSettings.autoCheckin）。 */
+export function autoCheckinOf(config: unknown): boolean {
+  return (config as { autoCheckin?: unknown } | undefined)?.autoCheckin === true
+}
+
+/** 自动签到是否可以重启豆包；默认 **false**。 */
+export function autoCheckinAllowRestartOf(config: unknown): boolean {
+  return (config as { autoCheckinAllowRestart?: unknown } | undefined)?.autoCheckinAllowRestart === true
 }
 
 /** Whether the user has ever saved a selection (i.e. the field is not the default). */
@@ -155,6 +189,10 @@ export const Config: z<DoubaoSettings> = z.object({
     .description('豆包客户端 User Data 目录。留空表示自动探测（%LOCALAPPDATA%、%APPDATA%、运行中客户端的 --user-data-dir、全盘扫描）。只有当豆包把数据放在自动探测找不到的位置时才需要填。'),
   imageToolEnabled: asVolatile(z.boolean().default(false))
     .description('允许模型自主调用 doubao_draw_image（豆包 Seedream 生图）。默认关闭：一次生图会消耗账号额度，装插件不等于授权模型替你消耗额度。关闭时工具根本不会注册，模型看不见它。'),
+  autoCheckin: asVolatile(z.boolean().default(false))
+    .description('每天自动签到。默认关闭：领取每日奖励是对账号的真实写入，插件不替你决定。开启后按退避重试直到当天签上，跨天自动重置。'),
+  autoCheckinAllowRestart: asVolatile(z.boolean().default(false))
+    .description('自动签到时是否允许结束正在运行的豆包桌面端。默认关闭 —— 只在豆包没运行时才自动签（启动、签到、关闭），不打断你正在用的窗口。'),
 })
 
 /**

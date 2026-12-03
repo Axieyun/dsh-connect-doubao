@@ -98,7 +98,15 @@ describe('writeStoredSetting', () => {
 describe('withStoredSettings', () => {
   it('falls back to the Loader config when no file exists', () => {
     const merged = withStoredSettings({ enabledModelIds: ['0'], toolEmulation: true }, file)
-    expect(merged).toEqual({ enabledModelIds: ['0'], toolEmulation: true, profileDir: '', imageToolEnabled: false })
+    expect(merged).toEqual({
+      enabledModelIds: ['0'],
+      toolEmulation: true,
+      profileDir: '',
+      imageToolEnabled: false,
+      // 自动签到默认关：它是对账号的真实写入，缺字段必须读成「未授权」。
+      autoCheckin: false,
+      autoCheckinAllowRestart: false,
+    })
   })
 
   it('lets the file win over the Loader config', () => {
@@ -145,6 +153,9 @@ describe('withStoredSettings', () => {
       profileDir: '',
       // 生图默认关：它花用户额度，缺字段必须读成「未授权」。
       imageToolEnabled: false,
+      // 自动签到同样默认关：它是对账号的真实写入。
+      autoCheckin: false,
+      autoCheckinAllowRestart: false,
     })
   })
 })
