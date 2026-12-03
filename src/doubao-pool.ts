@@ -40,7 +40,8 @@ export interface DoubaoPoolProbe {
  */
 export type DoubaoPoolProbeOutcome =
   | 'ok'
-  | 'rate-limited'        // 风控滑块（710022004）—— 不是额度，是风控
+  | 'rate-limited'        // 710022004 风控滑块 —— 账号级风控，换号无效
+  | 'frequency-limited'   // 频率限流 —— **换号有效的核心场景**
   | 'quota-exhausted'     // 额度用尽（429 / 5小时 / 周额度）
   | 'session-dead'        // 登录态失效（710012001 / 401 / 403）
   | 'network'             // 传输失败（瞬时）
@@ -52,6 +53,7 @@ export type DoubaoPoolProbeOutcome =
 /** 为什么一个账号被排除出池。 */
 export type DoubaoPoolExclusion =
   | 'rate-limited'
+  | 'frequency-limited'
   | 'quota-exhausted'
   | 'session-dead'
   | 'network'
@@ -93,11 +95,22 @@ export const POOL_UNKNOWN_COOLDOWN_MS = 30 * 60_000
 export const NETWORK_COOLDOWN_MS = 60_000
 
 /**
+ * 频率限流的冷却。
+ *
+ * 上游说的是「过一会儿再来」，通常分钟级。给 30 分钟会白白闲置一个好号；
+ * 给 1 分钟又可能立刻再撞同一条限制。取 5 分钟：比网络抖动长，比额度重置短。
+ */
+export const FREQUENCY_COOLDOWN_MS = 5 * 60_000
+
+/**
  * 把 doubao 的错误分类映射成池的 outcome。
  */
 export function outcomeOfKind(kind: DoubaoErrorKind): DoubaoPoolProbeOutcome {
   switch (kind) {
     case 'rate_limited': return 'rate-limited'
+    // 频率限流单独成一类：它和风控滑块的结论相反（换号有效 vs 无效），
+    // 冷却时长也不同（限流通常分钟级，风控要等到人工过滑块）。
+    case 'frequency_limited': return 'frequency-limited'
     case 'quota_exhausted': return 'quota-exhausted'
     case 'session_dead': return 'session-dead'
     case 'network': return 'network'
@@ -131,6 +144,17 @@ export function exclusionOf(
       return 'session-dead'
     case 'rate-limited':
       return retryDue(probe, nowMs) ? undefined : 'rate-limited'
+    /**
+     * 频率限流的冷却明显短于风控：
+     *
+     *   风控滑块（710022004）—— 必须人过滑块，等再久也没用，
+     *     所以不用短冷却（沿用 POOL_UNKNOWN_COOLDOWN_MS）
+     *   频率限流 —— 上游说的是「过一会儿再来」，通常分钟级。
+     *     给它 30 分钟会白白闲置一个好号，而 1 分钟就回来又可能立刻再撞。
+     *     取 5 分钟：比网络抖动长，比额度重置短。
+     */
+    case 'frequency-limited':
+      return retryDue(probe, nowMs, FREQUENCY_COOLDOWN_MS) ? undefined : 'frequency-limited'
     case 'quota-exhausted':
       return retryDue(probe, nowMs) ? undefined : 'quota-exhausted'
     case 'network':
@@ -175,6 +199,8 @@ function recoversAtOf(
     case 'quota-exhausted':
     case 'upstream':
       return probe.retryAtMs ?? probe.atMs + POOL_UNKNOWN_COOLDOWN_MS
+    case 'frequency-limited':
+      return probe.retryAtMs ?? probe.atMs + FREQUENCY_COOLDOWN_MS
     case 'network':
       return probe.retryAtMs ?? probe.atMs + NETWORK_COOLDOWN_MS
     case 'session-dead':

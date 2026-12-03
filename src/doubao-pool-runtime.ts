@@ -158,8 +158,8 @@ export function nextCandidate(): DoubaoPoolAccount | undefined {
 /**
  * 是否「账号级失败」——值得换号的失败。
  *
- * 额度用尽、登录失效、网络是账号级的；内容审核、上下文超限、风控滑块、
- * 工作任务运行时不达是「这条消息/这个环境」的问题，换号无用。
+ * 额度用尽、频率限流、登录失效、网络、上游是账号级的；内容审核、上下文超限、
+ * 风控滑块、工作任务运行时不达是「这条消息/这个环境」的问题，换号无用。
  */
 function isAccountLevelFailure(kind: DoubaoErrorKind): boolean {
   switch (kind) {
@@ -167,6 +167,13 @@ function isAccountLevelFailure(kind: DoubaoErrorKind): boolean {
     case 'session_dead':
     case 'network':
     case 'upstream':
+      return true
+    /**
+     * 频率限流是账号级的：这个号被限了，换个号还能答 —— 账户池的核心场景。
+     * （workbuddy：「rate-limited 是唯一为了它才做这个功能的状态」。）
+     * 与风控滑块区分开：后者换号无效，另一个号很可能也被打上标记。
+     */
+    case 'frequency_limited':
       return true
     case 'rate_limited':
     case 'content_blocked':

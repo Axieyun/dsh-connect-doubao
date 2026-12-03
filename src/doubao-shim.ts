@@ -125,6 +125,8 @@ const KIND_STATUS: Readonly<Record<DoubaoErrorKind, number>> = {
   // 400: the request itself is malformed (too large), not the upstream.
   context_overflow: 400,
   rate_limited: 429,
+  // 429 同限流：语义就是「请求太多」，只是换号有效（见 frequency_limited 注释）
+  frequency_limited: 429,
   quota_exhausted: 429,
   session_dead: 401,
   network: 502,

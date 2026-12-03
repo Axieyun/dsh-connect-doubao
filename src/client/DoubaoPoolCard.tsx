@@ -69,6 +69,7 @@ function formatRecovery(ms: number | null): string {
 function exclusionLabel(reason: string): string {
   switch (reason) {
     case 'rate-limited': return '风控滑块'
+    case 'frequency-limited': return '被限流'
     case 'quota-exhausted': return '额度用尽'
     case 'session-dead': return '登录失效'
     case 'network': return '网络异常'

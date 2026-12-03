@@ -202,7 +202,8 @@ describe('找反例 5：failover 不得在错误的失败类型上换号', () =>
     const upstream = readFileSync(join(process.cwd(), 'src/doubao-upstream.ts'), 'utf8')
     const fnStart = upstream.indexOf('function isPoolFailoverKind')
     const fnBody = upstream.slice(fnStart, upstream.indexOf('\n}', fnStart))
-    expect(fnBody).toMatch(/case 'quota_exhausted':[\s\S]{0,100}?return true/)
+    // 窗口放宽到 400：case 与 return 之间可能夹着解释性注释（它们值得保留）
+    expect(fnBody).toMatch(/case 'quota_exhausted':[\s\S]{0,400}?return true/)
   })
 
   /**

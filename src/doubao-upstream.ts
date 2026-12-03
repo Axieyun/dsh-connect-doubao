@@ -1785,12 +1785,31 @@ export async function streamChat(
   } catch (error) {
     const kind = error instanceof DoubaoUpstreamError ? classifyDoubaoFailure(error) : undefined
     const active = currentAccount()
-    // 账号级失败（额度用尽 / 登录失效 / 网络 / 上游），且池里还有别的账号可换。
+    // 账号级失败（额度用尽 / 频率限流 / 登录失效 / 网络 / 上游），且池里还有别的号可换。
     if (canFailover && active !== undefined && kind !== undefined && isPoolFailoverKind(kind)) {
       recordFailure(active.id, kind)
       const next = nextCandidate()
       if (next !== undefined) {
-        process.stderr.write(`[pool] 账号 ${active.accountName || active.id} 失败（${kind}），换到 ${next.accountName || next.id}\n`)
+        // 用户可见的换号提示。
+        //
+        // 为什么必须**可见**而不只是写 stderr：用户在工作中被限流，看到答复
+        // 换个了号继续，却不知道发生了什么 —— 会以为插件在乱答，或以为消息
+        // 发给了别人。workbuddy 的做法正是把这句话直接放进对话流
+        // （「『134****7211』被限流，已改用池中另一个账号回答」）。
+        //
+        // 通过 callbacks.onText 注入：这是唯一能到达消息体的通道，
+        // 后续 chunk 会接在它后面，不打断流式输出。
+        const fromName = active.accountName || active.id
+        const toName = next.accountName || next.id
+        const reasonText = POOL_FAILOVER_REASON[kind] ?? '不可用'
+        try {
+          options.callbacks?.onText?.(
+            `\n\n> [dsh-connect-doubao-pro] 「${fromName}」${reasonText}，已改用「${toName}」回答\n\n`,
+          )
+        } catch {
+          // 展示失败不能影响换号本身。
+        }
+        process.stderr.write(`[pool] 账号 ${fromName} 失败（${kind}），换到 ${toName}\n`)
         try {
           return await call(wanted)
         } catch (failoverError) {
@@ -1812,10 +1831,25 @@ export async function streamChat(
 }
 
 /**
+ * 换号提示里「为什么换」的人话文案。
+ *
+ * 不直接用 `DoubaoErrorKind` 的枚举值：用户看到 `frequency_limited` 不知道
+ * 是什么意思，而这句话是要展示给他看的（workbuddy 的提示是
+ * 「『134****7211』被限流，已改用池中另一个账号回答」）。
+ */
+const POOL_FAILOVER_REASON: Partial<Record<DoubaoErrorKind, string>> = {
+  quota_exhausted: '额度已用尽',
+  frequency_limited: '被限流',
+  session_dead: '登录态已失效',
+  network: '网络异常',
+  upstream: '上游报错',
+}
+
+/**
  * 是否「账号级」失败，值得换号。
  *
- * 额度用尽、登录失效、网络、上游是账号级的；内容审核、上下文超限、风控滑块
- * 是「这条消息/这个环境」的问题，换号无用。
+ * 额度用尽、频率限流、登录失效、网络、上游是账号级的；内容审核、上下文超限、
+ * 风控滑块是「这条消息/这个环境」的问题，换号无用。
  */
 function isPoolFailoverKind(kind: DoubaoErrorKind): boolean {
   switch (kind) {
@@ -1823,6 +1857,9 @@ function isPoolFailoverKind(kind: DoubaoErrorKind): boolean {
     case 'session_dead':
     case 'network':
     case 'upstream':
+      // 频率限流：**换号有效**，这是账户池的核心场景。
+      // （与 710022004 风控滑块区分开 —— 后者换号无效，见 rate_limited。）
+      case 'frequency_limited':
       return true
     case 'rate_limited':
     case 'content_blocked':
@@ -2044,7 +2081,19 @@ function collectTelemetry(payload: unknown, target: DoubaoUpstreamTelemetry): vo
       const record = payload as { error_code?: number; error_msg?: string }
       const code = record.error_code
       const message = record.error_msg ?? 'unknown stream error'
-      const rateLimited = code === 710022004 || /rate limit/i.test(message)
+      // 两种「限流」必须分开，否则账户池最核心的场景失效：
+      //
+      //   frequency_limited  账号维度的频率限流（文本含 "rate limit"）——
+      //     **这是换号能解决的**，也正是账户池存在的理由。workbuddy 的原话：
+      //     「rate-limited 是唯一为了它才做这个功能的状态：它意味着这个模型
+      //     能用，只是现在不行」。
+      //   rate_limited       710022004 风控滑块 —— 账号级风控，换号无效
+      //     （另一个号很可能也被打上标记）。必须由人过滑块。
+      //
+      // 之前把两者都判成 rate_limited 并排除出换号，导致「工作中被限流」
+      // 完全不会切换到别的号 —— 用户实测到的那次失败。
+      const sliderChallenge = code === 710022004
+      const textRateLimit = !sliderChallenge && /rate limit|too many requests|频率|限流/i.test(message)
       // Content moderation is a different stop than the slider: no retry will
       // clear it, and the user can actually fix the wording.
       if (isContentModerationNotice(message)) {
@@ -2055,12 +2104,20 @@ function collectTelemetry(payload: unknown, target: DoubaoUpstreamTelemetry): vo
           { kind: 'content_blocked' },
         )
       }
+      if (textRateLimit) {
+        throw new DoubaoUpstreamError(
+          `豆包频率限流：${message}`,
+          code,
+          true,
+          { kind: 'frequency_limited' },
+        )
+      }
       throw new DoubaoUpstreamError(
-        rateLimited
+        sliderChallenge
           ? '豆包请求触发风控（710022004）。请停止重试并等待风控缓解；如果豆包网页出现人机验证，请完成验证。插件无法绕过风控。'
           : `Doubao stream error ${code ?? '?'}: ${message}`,
         code,
-        rateLimited,
+        sliderChallenge,
       )
     }
 
@@ -2307,6 +2364,21 @@ export async function chat(
  */
 export type DoubaoErrorKind =
   | 'rate_limited'
+  /**
+   * 账号维度的**频率**限流（上游说 "rate limit" / "too many requests"，但不是
+   * 710022004 风控滑块）。
+   *
+   * 与 `rate_limited` 分开，因为结论相反：
+   *   - `frequency_limited` → **换号有效**，这正是账户池存在的理由。
+   *     workbuddy 的原话：「rate-limited 是唯一为了它才做这个功能的状态：
+   *     它意味着这个模型能用，只是现在不行」。
+   *   - `rate_limited`（710022004 滑块）→ 账号级风控，换号无效（另一个号
+   *     很可能也被打上标记），必须由人过滑块。
+   *
+   * 合成的后果（实测过）：「工作中被限流」永远不会切换到别的号 —— 账户池
+   * 最核心的场景失效。
+   */
+  | 'frequency_limited'
   | 'quota_exhausted'
   | 'session_dead'
   | 'network'
@@ -2395,6 +2467,8 @@ export function isInvalidParamFailure(error: unknown): boolean {
  */
 export function classifyDoubaoFailure(error: DoubaoUpstreamError): DoubaoErrorKind {
   if (error.kindHint !== undefined) return error.kindHint
+  // 顺序重要：frequency_limited 的 kindHint 已在上面返回；到这里的
+  // rateLimited 都是 710022004 滑块（建错时未给 hint 的兜底）。
   if (error.rateLimited || error.code === CODE_RATE_LIMITED) return 'rate_limited'
   if (error.code === CODE_TASK_RUNTIME_UNAVAILABLE) return 'task_runtime_unavailable'
   if (error.code === CODE_SESSION_DEAD) return 'session_dead'
@@ -2433,6 +2507,9 @@ export const DOUBAO_ERROR_HINTS: Readonly<Record<DoubaoErrorKind, string>> = {
     + '先对齐网页身份（多数情况就是它引起的）：dsh-connect-doubao-doctor --fingerprint，'
     + '再 --resume 解除本地冷却；仍被要求验证时用 --verify 打开官方页面人工过滑块；'
     + '想彻底避开就用 --relay on 让对话请求走真实浏览器。',
+  frequency_limited:
+    '当前账号被豆包限流（频率过高）。已尝试切换到账户池里的其他账号；'
+    + '如果池里没有可用账号，请稍等片刻再试，或在设置里添加更多账号。',
   quota_exhausted:
     '豆包额度已用尽。请等待额度窗口重置，或在豆包客户端查看「订阅与额度管理」。',
   session_dead:
