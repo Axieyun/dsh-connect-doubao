@@ -123,6 +123,60 @@ describe('规则：白名单里的每个字段都要能应用到活配置', () =
   })
 })
 
+/**
+ * 从 doubao-store.ts 取 READ_COERCERS 的键（第四道清单：读出的类型校验）。
+ *
+ * 这一道最隐蔽：写入、白名单、活配置都对，唯独读回来时字段被丢掉，
+ * 症状是「已写入磁盘，但回读的值与提交的不一致」。
+ */
+function readerFields(): string[] {
+  const source = read('src/doubao-store.ts')
+  const start = source.indexOf('const READ_COERCERS')
+  expect(start).toBeGreaterThan(-1)
+  const block = source.slice(start, source.indexOf('\n}', start))
+  return [...block.matchAll(/^ {2}(\w+): (?:raw|\()/gm)].map(match => match[1] as string)
+}
+
+describe('规则：每个可落盘字段都要能读回来（第四道清单）', () => {
+  /**
+   * 反例（2026-12-04 用户报告）：「保存失败：已写入磁盘，但回读的值与提交的不一致」。
+   * 值确实写进文件了、活配置也更新了，但 `normalise()` 不认这个字段，
+   * `readStoredSettings()` 读回来时把它丢了 → 卡片判定保存失败。
+   */
+  it('PERSISTABLE_FIELDS ⊂ READ_COERCERS', () => {
+    const readers = new Set(readerFields())
+    // 先确认解析到了东西
+    expect(readers.size).toBeGreaterThanOrEqual(4)
+    const missing = persistableFields().filter(field => !readers.has(field))
+    expect(missing, `这些字段存得进去但读不回来：${missing.join(', ')}`).toEqual([])
+  })
+
+  it('READ_COERCERS 里没有落盘清单之外的键（多余的读取器是死代码）', () => {
+    const persistable = new Set(persistableFields())
+    const extra = readerFields().filter(field => !persistable.has(field))
+    expect(extra, `这些读取器永远不会命中：${extra.join(', ')}`).toEqual([])
+  })
+
+  /** 端到端：写进文件后必须能读回同样的值（true 和 false 都不能丢）。 */
+  it('imageToolEnabled 写入后能被读回', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join: pjoin } = await import('node:path')
+    const dir = mkdtempSync(pjoin(tmpdir(), 'dbq-readback-'))
+    const file = pjoin(dir, 'settings.json')
+    try {
+      const { writeStoredSetting, readStoredSettings } = await import('../src/doubao-store.ts')
+      writeStoredSetting('imageToolEnabled', true, file)
+      expect(readStoredSettings(file).imageToolEnabled).toBe(true)
+      // `false` 不能因为「假值」被当成缺失丢掉
+      writeStoredSetting('imageToolEnabled', false, file)
+      expect(readStoredSettings(file).imageToolEnabled).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('规则：白名单里的每个字段都要能真正落盘（第三道清单）', () => {
   /**
    * 反例（2026-12-04 同一批 bug 的第三处，实际会在修完前两处后撞上）：

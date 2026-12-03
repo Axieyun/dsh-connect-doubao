@@ -49,16 +49,45 @@ export function settingsFilePath(): string {
   return doubaoDataPath('dsh-connect-doubao.settings.json')
 }
 
+/**
+ * 每个可持久化字段「读出时如何校验」的规则。
+ *
+ * 这是**第四份**字段清单（前三个：`WRITABLE_FIELDS` 路由白名单、
+ * `APPLY_SAVED_FIELD` 活配置应用、`PERSISTABLE_FIELDS` 落盘白名单）。
+ * 它必须单独存在，因为写入与读出的校验方向不同：写入要**拒绝**非法值，
+ * 读出要**忽略**非法值（损坏的文件不能拖垮整个插件）。
+ *
+ * 但「必须同时改」不能靠记性 —— 2026-12-04 就因为漏了这里，生图开关出现
+ * 「已写入磁盘，但回读的值与提交的不一致」：值写进文件了、活配置也更新了，
+ * 唯独 `readStoredSettings()` 读回来时把它丢了。
+ * `tests/settings-fields.test.ts` 现在会核对这张表覆盖 `PERSISTABLE_FIELDS`。
+ */
+const READ_COERCERS: Readonly<Record<string, (raw: unknown) => unknown>> = {
+  enabledModelIds: raw => enabledIdsOf(raw),
+  toolEmulation: (raw) => {
+    const value = (raw as { toolEmulation?: unknown } | undefined)?.toolEmulation
+    return typeof value === 'boolean' ? value : undefined
+  },
+  profileDir: (raw) => {
+    const value = (raw as { profileDir?: unknown } | undefined)?.profileDir
+    return typeof value === 'string' ? value : undefined
+  },
+  imageToolEnabled: (raw) => {
+    const value = (raw as { imageToolEnabled?: unknown } | undefined)?.imageToolEnabled
+    return typeof value === 'boolean' ? value : undefined
+  },
+}
+
 /** The subset of a config blob this plugin can persist. */
 function normalise(raw: unknown): Partial<DoubaoSettings> {
-  const out: Partial<DoubaoSettings> = {}
-  const ids = enabledIdsOf(raw)
-  if (ids !== undefined) out.enabledModelIds = ids
-  const tools = (raw as { toolEmulation?: unknown } | undefined)?.toolEmulation
-  if (typeof tools === 'boolean') out.toolEmulation = tools
-  const profile = (raw as { profileDir?: unknown } | undefined)?.profileDir
-  if (typeof profile === 'string') out.profileDir = profile
-  return out
+  const out: Record<string, unknown> = {}
+  for (const [field, coerce] of Object.entries(READ_COERCERS)) {
+    const value = coerce(raw)
+    // `undefined` = 「文件里没有这个键 / 类型不对」，此时不写，让调用方回落到
+    // Loader 配置或默认值 —— 与改动前的行为一致。
+    if (value !== undefined) out[field] = value
+  }
+  return out as Partial<DoubaoSettings>
 }
 
 /**
