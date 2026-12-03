@@ -48,7 +48,7 @@ export type DoubaoClientContext = Context & {
 }
 
 /** Stable browser-plugin name. */
-export const name = 'dsh-connect-doubao-client'
+export const name = 'dsh-connect-doubao-pro-client'
 
 /** Only the universally available seats; see the module note on the gate. */
 export const inject = ['slots', 'locale']
@@ -89,7 +89,7 @@ export function apply(ctx: DoubaoClientContext): void {
       // host does, as an include. ASK the mirror rather than guessing — the Host
       // resolves a provider's namespace by exact match, so a wrong guess binds
       // the card to a namespace nothing serves and the write path is dead.
-      let ns = 'dsh-connect-doubao'
+      let ns = 'dsh-connect-doubao-pro'
       try {
         const namespaces = forms.describe().getSnapshot().view?.namespaces ?? []
         const served = namespaces.find(entry => entry.ns === ns || /doubao/i.test(entry.ns))
@@ -124,8 +124,8 @@ export function apply(ctx: DoubaoClientContext): void {
       }
     }
 
-    registerCard('plugins.bundle.config', 'dsh-connect-doubao')
-    registerCard('plugins.row.config', 'dsh-connect-doubao#dsh-connect-doubao')
+    registerCard('plugins.bundle.config', 'dsh-connect-doubao-pro')
+    registerCard('plugins.row.config', 'dsh-connect-doubao-pro#dsh-connect-doubao-pro')
 
     /**
      * Top-level entry in the SETTINGS LEFT-HAND NAV — the surface the user
@@ -179,7 +179,7 @@ export function apply(ctx: DoubaoClientContext): void {
           ): () => void
         }).register({
           name: 'settings.section',
-          id: 'dsh-connect-doubao',
+          id: 'dsh-connect-doubao-pro',
           order: 40,
           label: () => t('card.navLabel'),
           inject: () => settingsScope === undefined
@@ -241,7 +241,7 @@ export function apply(ctx: DoubaoClientContext): void {
           ): () => void
         }).register({
           name: 'conversation.input.right',
-          id: 'doubao-rate',
+          id: 'doubao-rate-pro',
           order: 90,
           inject: () => ({ t }),
         }, DoubaoComposerRateControl))

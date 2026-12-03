@@ -45,8 +45,8 @@ import { hasBrowserCredentials } from './doubao-auth.ts'
 import { liveModels, invalidateDiscovery, discoverAllCachedModels, refreshDiscovery } from './doubao-discovery.ts'
 import type { DoubaoSettings } from './doubao-config.ts'
 
-export const PLUGIN_ID = 'dsh-connect-doubao'
-export const PLUGIN_NAME = 'DSH Connect Doubao'
+export const PLUGIN_ID = 'dsh-connect-doubao-pro'
+export const PLUGIN_NAME = 'DSH Connect Doubao Pro'
 
 /**
  * Diagnostic trail for the settings-presentation registration.
@@ -136,7 +136,7 @@ export {
  * {@link settingsNamespaceOf}, which reads the entry the Loader actually made.
  * Kept as a documented fallback for hosts that expose no entry id.
  */
-export const DOUBAO_SETTINGS_NS = 'llm:doubao'
+export const DOUBAO_SETTINGS_NS = 'llm:doubao-pro'
 
 /**
  * Minimal structural type for the context this plugin touches.

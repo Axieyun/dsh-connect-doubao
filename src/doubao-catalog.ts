@@ -28,7 +28,7 @@ import { readFileSync } from 'node:fs'
  */
 
 /** Provider route id this bundle owns. */
-export const DOUBAO_PROVIDER = 'doubao'
+export const DOUBAO_PROVIDER = 'doubao-pro'
 
 /** Shown in the DSH model picker. */
 export const DOUBAO_PROVIDER_DISPLAY_NAME = '豆包（Doubao）'

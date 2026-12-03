@@ -358,7 +358,7 @@ describe('client apply(ctx) slot registrations', () => {
     expect(typeof labelInjected.resolveText).toBe('function')
 
     const rateCtrlReg = registrations.find((r) => r.options.name === 'conversation.input.right')
-    expect(rateCtrlReg?.options.id).toBe('doubao-rate')
+    expect(rateCtrlReg?.options.id).toBe('doubao-rate-pro')
     expect(rateCtrlReg?.options.order).toBe(90)
     expect(rateCtrlReg?.component).toBe(DoubaoComposerRateControl)
   })

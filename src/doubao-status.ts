@@ -1,7 +1,7 @@
 /**
  * Read-only HTTP view of the Doubao quota, for the plugin UI card.
  *
- * Reached at `/plugins/dsh-connect-doubao/quota` on the Harness web server.
+ * Reached at `/plugins/dsh-connect-doubao-pro/quota` on the Harness web server.
  *
  * SECURITY: this response is a NUMBER VIEW, never a credential view. It
  * contains plan name, two percentage windows and their reset instants — no
@@ -45,16 +45,16 @@ import {
 } from './doubao-accounts.ts'
 
 /** Route path, relative to the plugin mount point. */
-export const DOUBAO_QUOTA_PATH = '/plugins/dsh-connect-doubao/quota'
+export const DOUBAO_QUOTA_PATH = '/plugins/dsh-connect-doubao-pro/quota'
 
 /** Route serving the model checklist's catalog. */
-export const DOUBAO_CATALOG_PATH = '/plugins/dsh-connect-doubao/catalog'
+export const DOUBAO_CATALOG_PATH = '/plugins/dsh-connect-doubao-pro/catalog'
 
 /** Route serving live runtime session & token usage statistics. */
-export const DOUBAO_STATS_PATH = '/plugins/dsh-connect-doubao/stats'
+export const DOUBAO_STATS_PATH = '/plugins/dsh-connect-doubao-pro/stats'
 
 /** Route serving the account pool (list / select / add / remove / failover). */
-export const DOUBAO_POOL_PATH = '/plugins/dsh-connect-doubao/pool'
+export const DOUBAO_POOL_PATH = '/plugins/dsh-connect-doubao-pro/pool'
 
 /** Hostnames an inbound browser request may come from. */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
@@ -290,7 +290,7 @@ export interface WebServerLike {
 }
 
 /** Route the card writes settings through. */
-export const DOUBAO_SAVE_PATH = '/plugins/dsh-connect-doubao/__save'
+export const DOUBAO_SAVE_PATH = '/plugins/dsh-connect-doubao-pro/__save'
 
 /**
  * Minimal shape of the `settings` service the presentation claim needs.
@@ -505,7 +505,7 @@ export function registerDoubaoCatalogRoute(
  * ------------------------------------------------------------------ */
 
 /** Route the card reads the session state through, and starts a sign-in on. */
-export const DOUBAO_AUTH_PATH = '/plugins/dsh-connect-doubao/auth'
+export const DOUBAO_AUTH_PATH = '/plugins/dsh-connect-doubao-pro/auth'
 
 /**
  * The session payload.

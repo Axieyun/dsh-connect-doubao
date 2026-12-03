@@ -28,7 +28,7 @@ export const DSH_HOME_ENV = 'DSH_HOME'
 /** Directory name of the default harness home under the OS home. */
 export const DSH_HOME_DIR_NAME = '.dsh'
 /** Subdirectory this plugin owns under the harness home. */
-export const DOUBAO_DATA_SUBDIR = 'doubao'
+export const DOUBAO_DATA_SUBDIR = 'doubao-pro'
 
 /** Expand `~`, `~/`, and `~\` against the operating-system home. */
 function expandHomePath(path: string): string {
