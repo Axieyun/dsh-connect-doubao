@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Read-only HTTP view of the Doubao quota, for the plugin UI card.
  *
  * Reached at `/plugins/dsh-connect-doubao-pro/quota` on the Harness web server.
@@ -328,8 +328,19 @@ export interface SettingsLike {
  * `profileDir` used to be here for the card's folder picker. That picker is gone
  * with the client-cookie path, and a field with no writer only invites a
  * half-applied change: it would land on disk but reach nothing until a restart.
+ *
+ * ⚠️ 加一个可写字段时**必须同时**加进这里 —— 2026-12-04 就漏了一次：
+ * `imageToolEnabled` 加进了 Config schema 和卡片，但这个白名单没跟上，
+ * 用户点开关得到 `field must be one of: enabledModelIds, toolEmulation`。
+ * 这不是可以靠「记得」解决的，所以 `tests/settings-fields.test.ts` 会拿
+ * Config schema 的字段逐个核对：每个字段必须在 WRITABLE_FIELDS 里，
+ * 或显式列在 SCHEMA_ONLY_FIELDS 里说明为什么不给浏览器写。
  */
-const WRITABLE_FIELDS = new Set(['enabledModelIds', 'toolEmulation'])
+export const WRITABLE_FIELDS = new Set<string>([
+  'enabledModelIds',
+  'toolEmulation',
+  'imageToolEnabled',
+])
 
 /** Read and parse a JSON request body, bounded. */
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {

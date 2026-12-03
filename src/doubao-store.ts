@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The plugin's OWN settings file.
  *
  * Why this exists instead of the host settings service.
@@ -40,6 +40,7 @@ import {
   enabledIdsOf,
   imageToolEnabledOf,
   profileDirOf,
+  IMAGE_TOOL_ENABLED_FIELD,
   type DoubaoSettings,
 } from './doubao-config.ts'
 
@@ -105,6 +106,25 @@ export function withStoredSettings(config: unknown, path: string = settingsFileP
 }
 
 /**
+ * 能落盘的字段。
+ *
+ * ⚠️ 这里是**第三道**字段清单，前两道是 `doubao-status.ts` 的
+ * `WRITABLE_FIELDS`（路由层）和 `index.ts` 的 `APPLY_SAVED_FIELD`（活配置层）。
+ * 2026-12-04 加 `imageToolEnabled` 时前两道都漏了，第三道也漏了 —— 修完前两处
+ * 就会在这里撞上 `field imageToolEnabled is not persistable`。
+ *
+ * 三道清单的存在各有理由（路由收窄浏览器权限、视图层应用、存储层校验值类型），
+ * 但「必须同时改」这件事不能靠记性：`tests/settings-fields.test.ts` 会核对
+ * 三个集合的包含关系，漏一处就红。
+ */
+export const PERSISTABLE_FIELDS = new Set<string>([
+  ENABLED_MODEL_IDS_FIELD,
+  TOOL_EMULATION_FIELD,
+  PROFILE_DIR_FIELD,
+  IMAGE_TOOL_ENABLED_FIELD,
+])
+
+/**
  * Persist one field, atomically.
  *
  * Write-temp-then-rename rather than a direct write: a crash mid-write would
@@ -117,11 +137,7 @@ export function writeStoredSetting(
   value: unknown,
   path: string = settingsFilePath(),
 ): void {
-  if (
-    field !== ENABLED_MODEL_IDS_FIELD
-    && field !== TOOL_EMULATION_FIELD
-    && field !== PROFILE_DIR_FIELD
-  ) {
+  if (!PERSISTABLE_FIELDS.has(field)) {
     throw new Error(`field ${field} is not persistable`)
   }
   const next = { ...readStoredSettings(path) }
@@ -133,6 +149,9 @@ export function writeStoredSetting(
   } else if (field === TOOL_EMULATION_FIELD) {
     if (typeof value !== 'boolean') throw new Error(`invalid value for ${field}`)
     next.toolEmulation = value
+  } else if (field === IMAGE_TOOL_ENABLED_FIELD) {
+    if (typeof value !== 'boolean') throw new Error(`invalid value for ${field}`)
+    next.imageToolEnabled = value
   } else {
     if (typeof value !== 'string') throw new Error(`invalid value for ${field}`)
     next.profileDir = value

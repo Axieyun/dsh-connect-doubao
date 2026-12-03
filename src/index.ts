@@ -1,4 +1,4 @@
-/**
+﻿/**
  * DSH Connect Doubao — plugin entrypoint.
  *
  * Assembles three pieces and hands them to the Harness LLM seam:
@@ -482,6 +482,29 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
     // Re-filter the picker whenever the user saves a different selection.
     // Cordis hands `apply` a fresh config on every settings write, and this
     // event is how the host announces a write it accepted elsewhere.
+    /**
+     * 把「通过 save 路由写入的一个字段」应用到活配置上。
+     *
+     * 必须覆盖 `WRITABLE_FIELDS` 的每一个字段。漏一个的症状是：保存返回成功、
+     * 文件里也确实有值，但活配置还是旧的 —— 用户看到「存了但不生效，重启才行」。
+     * 2026-12-04 就同时漏了两处（白名单 + 这里的 if/else 链），所以改成表驱动：
+     * 以后加字段只需在这里加一行，而 `tests/settings-fields.test.ts` 会核对
+     * 这张表与白名单是否一一对应，漏了就红。
+     */
+    const APPLY_SAVED_FIELD: Record<string, (target: DoubaoSettings, value: unknown) => void> = {
+      enabledModelIds: (target, value) => {
+        if (Array.isArray(value)) {
+          target.enabledModelIds = value.filter((id): id is string => typeof id === 'string')
+        }
+      },
+      toolEmulation: (target, value) => {
+        if (typeof value === 'boolean') target.toolEmulation = value
+      },
+      imageToolEnabled: (target, value) => {
+        if (typeof value === 'boolean') target.imageToolEnabled = value
+      },
+    }
+
     const onSettingsChanged = (next?: DoubaoSettings): void => {
       // Cordis updates the config value the host re-reads; `current` tracks it
       // so the discovery closure below sees the new selection.
@@ -523,11 +546,9 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
             // save that only lands on disk would otherwise take effect at restart.
             onApplied: (field: string, value: unknown) => {
               const next: DoubaoSettings = { ...current }
-              if (field === 'enabledModelIds' && Array.isArray(value)) {
-                next.enabledModelIds = value.filter((id): id is string => typeof id === 'string')
-              } else if (field === 'toolEmulation' && typeof value === 'boolean') {
-                next.toolEmulation = value
-              }
+              // 表驱动：字段清单只在 `APPLY_SAVED_FIELD` 里维护，不在这里堆
+              // if/else —— 那条链漏掉一个字段的症状极隐蔽（存了不生效）。
+              APPLY_SAVED_FIELD[field]?.(next, value)
               onSettingsChanged(next)
             },
           },

@@ -73,6 +73,9 @@ export interface DoubaoSettings {
 /** The settings field holding the tool-emulation switch. */
 export const TOOL_EMULATION_FIELD = 'toolEmulation'
 
+/** The settings field holding the image-generation tool switch. */
+export const IMAGE_TOOL_ENABLED_FIELD = 'imageToolEnabled'
+
 /** The settings field holding a manually chosen profile directory. */
 export const PROFILE_DIR_FIELD = 'profileDir'
 
