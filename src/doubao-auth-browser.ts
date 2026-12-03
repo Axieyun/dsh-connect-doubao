@@ -40,8 +40,11 @@ import { doubaoDataPath } from './doubao-paths.ts'
 const DOUBAO_DOMAIN = /(^|\.)(doubao|bytedance|zijieapi)\.com$/i
 
 /** Where the dedicated Chromium profile lives. Persisted on purpose. */
-export function browserProfileDir(): string {
-  return doubaoDataPath('doubao-browser-profile')
+export function browserProfileDir(accountId: string = 'default'): string {
+  if (accountId === 'default') {
+    return doubaoDataPath('doubao-browser-profile')
+  }
+  return doubaoDataPath(`doubao-browser-profile-${accountId}`)
 }
 
 const DEFAULT_DEBUG_PORT = 9333
@@ -54,6 +57,8 @@ export interface BrowserLoginOptions {
   timeoutMs?: number
   /** Called with progress text; the route does not need it, the CLI does. */
   onProgress?: (message: string) => void
+  /** 账户池：登录到指定账号的独立 profile（缺省 default）。 */
+  accountId?: string
 }
 
 export interface BrowserLoginResult {
@@ -353,7 +358,7 @@ export async function browserLogin(options: BrowserLoginOptions = {}): Promise<B
 
   const timeoutMs = options.timeoutMs ?? 300_000
   const deadline = Date.now() + timeoutMs
-  const profile = browserProfileDir()
+  const profile = browserProfileDir(options.accountId ?? 'default')
   mkdirSync(profile, { recursive: true })
 
   // Allocate an ephemeral debug port so another local tool (or an old browser

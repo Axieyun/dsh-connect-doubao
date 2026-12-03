@@ -26,6 +26,23 @@ import { invalidateDiscovery } from './doubao-discovery.ts'
 import { invalidateRenewals } from './doubao-upstream.ts'
 import type { DoubaoCatalogEntry } from './doubao-catalog.ts'
 import type { DoubaoStatsView } from './doubao-stats.ts'
+import {
+  poolMembers,
+  currentAccount,
+  setActiveAccount,
+  setManualOrder,
+  nextCandidate,
+  recordFailure,
+  forgetAccount,
+} from './doubao-pool-runtime.ts'
+import { readPoolProbes } from './doubao-pool-store.ts'
+import {
+  readAccountRoster,
+  upsertAccount,
+  removeAccount,
+  newAccountId,
+  DEFAULT_ACCOUNT_ID,
+} from './doubao-accounts.ts'
 
 /** Route path, relative to the plugin mount point. */
 export const DOUBAO_QUOTA_PATH = '/plugins/dsh-connect-doubao/quota'
@@ -35,6 +52,9 @@ export const DOUBAO_CATALOG_PATH = '/plugins/dsh-connect-doubao/catalog'
 
 /** Route serving live runtime session & token usage statistics. */
 export const DOUBAO_STATS_PATH = '/plugins/dsh-connect-doubao/stats'
+
+/** Route serving the account pool (list / select / add / remove / failover). */
+export const DOUBAO_POOL_PATH = '/plugins/dsh-connect-doubao/pool'
 
 /** Hostnames an inbound browser request may come from. */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
@@ -593,15 +613,19 @@ export function registerDoubaoAuthRoute(
         json(res, 400, { error: safeMessage(error) })
         return
       }
-      const payload = (body ?? {}) as { action?: unknown }
+      const payload = (body ?? {}) as { action?: unknown; accountId?: unknown }
       if (payload.action !== 'login') {
         json(res, 400, { error: 'action must be "login"' })
         return
       }
+      // 账户池：登录到指定账号槽位（缺省 = default，向后兼容）。
+      const accountId = typeof payload.accountId === 'string' && payload.accountId.trim() !== ''
+        ? payload.accountId.trim()
+        : 'default'
 
       let result
       try {
-        result = await browserLogin()
+        result = await browserLogin(accountId === 'default' ? {} : { accountId })
       } catch (error: unknown) {
         json(res, 200, { ...authView(), signedIn: false, detail: safeMessage(error) } satisfies DoubaoAuthView)
         return
@@ -614,10 +638,10 @@ export function registerDoubaoAuthRoute(
         return
       }
       try {
-        saveBrowserCredentials(result.pairs)
+        saveBrowserCredentials(result.pairs, accountId)
         // The scan may have landed on a different account than the rejected
         // session it replaces, so every derived read is stale the moment it lands.
-        invalidateCredentialCache()
+        invalidateCredentialCache(accountId)
         invalidateRenewals()
         invalidateQuotaCache()
         invalidateDiscovery()
@@ -681,6 +705,145 @@ export function registerDoubaoStatsRoute(
       try {
         deps.reset?.()
         json(res, 200, deps.read())
+      } catch (error: unknown) {
+        json(res, 500, { ok: false, error: safeMessage(error) })
+      }
+    },
+  })
+}
+
+/**
+ * The account pool view for the UI card.
+ *
+ * SECURITY: never a credential view — no cookie, no token, no email/phone.
+ * Account ids are opaque local strings; probes carry outcome + cooldown + a
+ * truncated message, nothing that could be replayed upstream.
+ */
+export interface DoubaoPoolView {
+  accounts: Array<{
+    id: string
+    accountName: string
+    default: boolean
+    active: boolean
+    excludedBy: string | null
+    recoversInMs: number | null
+    outcome: string | null
+    message: string | null
+  }>
+  activeAccountId: string | null
+}
+
+function poolView(): DoubaoPoolView {
+  const probes = readPoolProbes()
+  const active = currentAccount()
+  const now = Date.now()
+  const accounts = readAccountRoster().map(account => {
+    const probe = probes[account.id]
+    const excludedBy = probe === undefined ? null : probe.outcome
+    const recoversInMs = probe?.retryAtMs !== undefined
+      ? Math.max(0, probe.retryAtMs - now)
+      : null
+    return {
+      id: account.id,
+      accountName: account.accountName,
+      default: account.default === true,
+      active: active?.id === account.id,
+      excludedBy,
+      recoversInMs,
+      outcome: probe?.outcome ?? null,
+      message: probe?.message?.slice(0, 200) ?? null,
+    }
+  })
+  return { accounts, activeAccountId: active?.id ?? null }
+}
+
+/**
+ * Account-pool route: GET lists the pool, POST performs one batch action.
+ *
+ * POST actions (all idempotent, all require the write header):
+ *   - `{ action: 'select', accountId }`   → 手动选号
+ *   - `{ action: 'auto' }`                → 回到自动选号
+ *   - `{ action: 'add' }`                 → 新增一个空账号槽位（返回新 id）
+ *   - `{ action: 'remove', accountId }`   → 移除账号
+ *   - `{ action: 'order', accountIds }`   → 设置手动顺序
+ *   - `{ action: 'failover' }`            → 立即换下一个候选（诊断用）
+ */
+export function registerDoubaoPoolRoute(
+  ctx: { webServer: WebServerLike },
+  deps: { onChanged?: () => void } = {},
+): () => void {
+  return ctx.webServer.register({
+    kind: 'exact',
+    path: DOUBAO_POOL_PATH,
+    handler: async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        json(res, 405, { error: 'method not allowed' })
+        return
+      }
+      if (!guard(req, res, { write: req.method === 'POST' })) return
+
+      if (req.method === 'GET') {
+        try {
+          json(res, 200, poolView())
+        } catch (error: unknown) {
+          json(res, 500, { ok: false, error: safeMessage(error) })
+        }
+        return
+      }
+
+      let body: unknown
+      try {
+        body = await readJsonBody(req)
+      } catch (error: unknown) {
+        json(res, 400, { error: safeMessage(error) })
+        return
+      }
+      const payload = (body ?? {}) as { action?: unknown; accountId?: unknown; accountIds?: unknown }
+      const accountId = typeof payload.accountId === 'string' ? payload.accountId : undefined
+      try {
+        switch (payload.action) {
+          case 'select': {
+            if (accountId === undefined) { json(res, 400, { error: 'accountId required' }); return }
+            setActiveAccount(accountId)
+            break
+          }
+          case 'auto': {
+            setActiveAccount(undefined)
+            break
+          }
+          case 'add': {
+            const id = newAccountId()
+            upsertAccount({ id, accountName: `账号 ${id.slice(-4)}` })
+            setActiveAccount(id)
+            json(res, 200, { ...poolView(), addedId: id })
+            deps.onChanged?.()
+            return
+          }
+          case 'remove': {
+            if (accountId === undefined || accountId === DEFAULT_ACCOUNT_ID) {
+              json(res, 400, { error: 'cannot remove the default account' })
+              return
+            }
+            removeAccount(accountId)
+            forgetAccount(accountId)
+            break
+          }
+          case 'order': {
+            if (!Array.isArray(payload.accountIds)) { json(res, 400, { error: 'accountIds must be an array' }); return }
+            setManualOrder(payload.accountIds.filter((x): x is string => typeof x === 'string'))
+            break
+          }
+          case 'failover': {
+            nextCandidate()
+            break
+          }
+          default: {
+            json(res, 400, { error: `unknown action "${String(payload.action)}"` })
+            return
+          }
+        }
+        json(res, 200, poolView())
+        deps.onChanged?.()
       } catch (error: unknown) {
         json(res, 500, { ok: false, error: safeMessage(error) })
       }
