@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Risk-control recovery semantics.
  *
  * Two failures share the code 710022004 and must NOT share a message:
@@ -60,7 +60,7 @@ afterEach(() => {
 
 describe('risk-control recovery', () => {
   it('marks a locally blocked turn as local and sends nobody to the web page', async () => {
-    writeFileSync(statePath, JSON.stringify({ until: Date.now() + 10 * 60_000 }), 'utf8')
+    writeFileSync(statePath, JSON.stringify({ accounts: { default: Date.now() + 10 * 60_000 } }), 'utf8')
     expect(riskCircuitRemainingMs()).toBeGreaterThan(0)
 
     const fetchMock = vi.fn(async () => challengeResponse())
@@ -84,7 +84,7 @@ describe('risk-control recovery', () => {
   })
 
   it('clears the cooldown so the next turn can reach the network again', async () => {
-    writeFileSync(statePath, JSON.stringify({ until: Date.now() + 10 * 60_000 }), 'utf8')
+    writeFileSync(statePath, JSON.stringify({ accounts: { default: Date.now() + 10 * 60_000 } }), 'utf8')
     clearRiskCircuit()
     expect(riskCircuitRemainingMs()).toBe(0)
   })

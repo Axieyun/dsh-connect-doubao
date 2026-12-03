@@ -1629,9 +1629,31 @@ const DEFAULT_RISK_COOLDOWN_MS = 60 * 60 * 1000
 let nodeQueue: Promise<unknown> = Promise.resolve()
 let lastNodeAttemptAt = 0
 
+/**
+ * 本地风控熔断的状态。
+ *
+ * **必须按账号存**（2026-12-04 修正）。它原来只有一个全局 `until`：任意一个账号
+ * 撞上 710022004，整台机器 60 分钟内所有账号的请求都被本地挡下 —— 用户看到
+ * 「豆包风控冷却中……本次没有向上游发送请求」，账户池里明明还有好号却完全用不上。
+ * 710022004 是**该账号那次会话**的风控，不是这台机器的。
+ */
 interface RiskCircuitState {
+  /** 逐账号的冷却截止时间（epoch ms）。 */
+  accounts?: Record<string, number>
+  /**
+   * 旧版的全局截止时间。**保留字段只为能被解析出来，不再生效。**
+   *
+   * 它记的是「某个账号触发过风控」，但没记是哪一个 —— 而拿它去挡所有账号，
+   * 就等于池里还有一个健康号也一起废掉。忽略它、让下一次真实请求重新判定，
+   * 系统会自己收敛到正确的逐账号状态（见 remainingRiskCooldown 的说明）。
+   */
   until?: number
   updatedAt?: string
+}
+
+/** 当前请求属于哪个账号 —— 熔断按它隔离。 */
+function riskAccountKey(): string {
+  return currentAccount()?.id ?? DEFAULT_ACCOUNT_ID
 }
 
 function envDuration(name: string, fallback: number): number {
@@ -1655,8 +1677,18 @@ function readRiskState(): RiskCircuitState | undefined {
 }
 
 function remainingRiskCooldown(): number {
-  const until = readRiskState()?.until
-  return typeof until === 'number' ? Math.max(0, until - Date.now()) : 0
+  const state = readRiskState()
+  if (state === undefined) return 0
+  /**
+   * 只认逐账号的冷却。
+   *
+   * 旧版全局 `until` **刻意忽略**：它会把整个账户池一起挡掉，而那正是用户
+   * 报的问题（「为啥不切换账户继续干活？」）。忽略它是自愈的 —— 下一次真实
+   * 请求若仍被 710022004 拒绝，`openRiskCircuit` 立刻只给**那个账号**开熔断，
+   * 代价是最多一次多余的请求，换来的是健康账号马上可用。
+   */
+  const perAccount = state.accounts?.[riskAccountKey()]
+  return typeof perAccount === 'number' ? Math.max(0, perAccount - Date.now()) : 0
 }
 
 function enforceRiskCircuit(): void {
@@ -1677,9 +1709,14 @@ function openRiskCircuit(error: unknown): void {
   const cooldownMs = envDuration('DSH_DOUBAO_RISK_COOLDOWN_MS', DEFAULT_RISK_COOLDOWN_MS)
   if (cooldownMs <= 0) return
   const path = riskStatePath()
+  const key = riskAccountKey()
   const until = Date.now() + cooldownMs
+  // 保留其它账号的冷却；旧版全局 `until` 在这里被丢弃 —— 现在已经知道
+  // 这次风控属于哪个账号，不该再连累别人。
+  const accounts = { ...readRiskState()?.accounts }
+  accounts[key] = until
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify({ until, updatedAt: new Date().toISOString() }), 'utf8')
+  writeFileSync(path, JSON.stringify({ accounts, updatedAt: new Date().toISOString() }), 'utf8')
   process.stderr.write(`[circuit] opened for ${Math.ceil(cooldownMs / 60_000)}m after 710022004\n`)
 }
 
@@ -1692,8 +1729,18 @@ export function riskCircuitRemainingMs(): number {
 export function clearRiskCircuit(): void {
   const path = riskStatePath()
   const state = readRiskState()
-  if (state?.until === undefined || state.until <= 0) return
-  writeFileSync(path, JSON.stringify({ until: 0, updatedAt: new Date().toISOString() }), 'utf8')
+  if (state === undefined) return
+  const key = riskAccountKey()
+  const own = state.accounts?.[key]
+  // 只清当前账号的冷却。一次成功只能证明**这个号**现在没事 ——
+  // 顺手把别的号的冷却也抹掉，会让那个号紧接着再撞一次 710022004。
+  const hasLegacy = typeof state.until === 'number' && state.until > 0
+  if ((own === undefined || own <= 0) && !hasLegacy) return
+  const accounts = { ...state.accounts }
+  delete accounts[key]
+  try {
+    writeFileSync(path, JSON.stringify({ accounts, updatedAt: new Date().toISOString() }), 'utf8')
+  } catch { /* 清理失败不影响请求本身 */ }
 }
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -1906,6 +1953,9 @@ export async function streamChat(
 const POOL_FAILOVER_REASON: Partial<Record<DoubaoErrorKind, string>> = {
   quota_exhausted: '额度已用尽',
   frequency_limited: '被限流',
+  // 风控（710022004 滑块 / 本地熔断）也会触发换号，所以这一条必须有文案：
+  // 缺失时用户看到的是兜底的「不可用」，等于什么都没说。
+  rate_limited: '触发了风控验证',
   session_dead: '登录态已失效',
   network: '网络异常',
   upstream: '上游报错',
@@ -1914,8 +1964,15 @@ const POOL_FAILOVER_REASON: Partial<Record<DoubaoErrorKind, string>> = {
 /**
  * 是否「账号级」失败，值得换号。
  *
- * 额度用尽、频率限流、登录失效、网络、上游是账号级的；内容审核、上下文超限、
- * 风控滑块是「这条消息/这个环境」的问题，换号无用。
+ * 额度用尽、频率限流（以及风控滑块 710022004）、登录失效、网络、上游都是
+ * **账号级**的 —— 换号有效。
+ *
+ * 内容审核、上下文超限、工作任务运行时不达不属于账号问题：前者是这条消息被拦，
+ * 后者是当前环境/协议的问题，换号改变不了任何东西。
+ *
+ * 风控滑块曾经被归到「换号无用」那一侧（理由是「另一个号很可能也被打标记」），
+ * 2026-12-04 纠正：710022004 针对的是这个账号这次会话，池里另一个号是另一套
+ * cookie、另一台虚拟设备，很可能完全没被标记，而代价只是多试一次。
  */
 function isPoolFailoverKind(kind: DoubaoErrorKind): boolean {
   switch (kind) {
@@ -1927,7 +1984,21 @@ function isPoolFailoverKind(kind: DoubaoErrorKind): boolean {
       // （与 710022004 风控滑块区分开 —— 后者换号无效，见 rate_limited。）
       case 'frequency_limited':
       return true
+    /**
+     * 风控（710022004 滑块）也换号。
+     *
+     * 这里原先返回 false，理由是「滑块是账号级风控，另一个号很可能也被打标记」。
+     * 那个理由站不住：710022004 针对的是**这个账号这次会话**，池里另一个号是
+     * 另一套 cookie、另一台虚拟设备，很可能完全没被标记 —— 而代价只是多试一次。
+     *
+     * 如果另一个号也被标记，它自己的熔断会打开、然后照样走到这里换下一个；
+     * 「每轮每个号最多试一次」由 triedInCurrentTurn 保证，不会无限循环。
+     *
+     * 另外：本地熔断挡下时也抛这个 kind（local: true），所以这一条同时修好了
+     * 「一个号被本地熔断、其它号也被挡」——配合熔断改成按账号。
+     */
     case 'rate_limited':
+      return true
     case 'content_blocked':
     case 'context_overflow':
     case 'task_runtime_unavailable':
