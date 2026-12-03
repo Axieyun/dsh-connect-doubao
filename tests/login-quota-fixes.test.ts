@@ -26,13 +26,17 @@ describe('login & DPAPI credential fixes', () => {
   let home = ''
   let savedUserProfile: string | undefined
   let savedHome: string | undefined
+  let savedDataDir: string | undefined
 
   beforeEach(() => {
     savedUserProfile = process.env.USERPROFILE
     savedHome = process.env.HOME
+    savedDataDir = process.env.DSH_DOUBAO_DATA_DIR
     home = mkdtempSync(join(tmpdir(), 'dsh-doubao-auth-fix-'))
     process.env.USERPROFILE = home
     process.env.HOME = home
+    // 凭据文件现在落在 DSH_DOUBAO_DATA_DIR（插件数据根），不在 ~/.dsh。
+    process.env.DSH_DOUBAO_DATA_DIR = home
     invalidateCredentialCache()
   })
 
@@ -43,6 +47,8 @@ describe('login & DPAPI credential fixes', () => {
     else process.env.USERPROFILE = savedUserProfile
     if (savedHome === undefined) delete process.env.HOME
     else process.env.HOME = savedHome
+    if (savedDataDir === undefined) delete process.env.DSH_DOUBAO_DATA_DIR
+    else process.env.DSH_DOUBAO_DATA_DIR = savedDataDir
     rmSync(home, { recursive: true, force: true })
   })
 
@@ -61,8 +67,8 @@ describe('login & DPAPI credential fixes', () => {
       error: missing.reason ?? null,
     })).toBe('signed_out')
 
-    mkdirSync(join(home, '.dsh'), { recursive: true })
-    writeFileSync(join(home, '.dsh', 'doubao-credentials-browser.dpapi'), Buffer.from('corrupt-dpapi-blob'))
+    // 凭据文件在插件数据根（DSH_DOUBAO_DATA_DIR = home），不在 ~/.dsh
+    writeFileSync(join(home, 'doubao-credentials-browser.dpapi'), Buffer.from('corrupt-dpapi-blob'))
     const corrupt = loadDoubaoCredentials({ force: true })
     expect(corrupt.ok).toBe(false)
     expect(corrupt.reason).toContain('无法解密')

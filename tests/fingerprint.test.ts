@@ -57,13 +57,17 @@ describe('browser fingerprint', () => {
     let home = ''
     let savedUserProfile: string | undefined
     let savedHome: string | undefined
+    let savedDataDir: string | undefined
 
     beforeEach(() => {
       savedUserProfile = process.env.USERPROFILE
       savedHome = process.env.HOME
+      savedDataDir = process.env.DSH_DOUBAO_DATA_DIR
       home = mkdtempSync(join(tmpdir(), 'dsh-doubao-fingerprint-'))
       process.env.USERPROFILE = home
       process.env.HOME = home
+      // 插件数据根现在由 DSH_DOUBAO_DATA_DIR 决定（已从 ~/.dsh 迁到 $DSH_HOME）。
+      process.env.DSH_DOUBAO_DATA_DIR = home
     })
 
     afterEach(() => {
@@ -72,12 +76,17 @@ describe('browser fingerprint', () => {
       else process.env.USERPROFILE = savedUserProfile
       if (savedHome === undefined) delete process.env.HOME
       else process.env.HOME = savedHome
+      if (savedDataDir === undefined) delete process.env.DSH_DOUBAO_DATA_DIR
+      else process.env.DSH_DOUBAO_DATA_DIR = savedDataDir
     })
 
     it('writes the same shape the upstream client reads back', () => {
       const fingerprint = fingerprintFromRequest(APP_URL, HEADERS)!
       const path = writeBrowserFingerprint(fingerprint)
-      expect(path.endsWith(join('.dsh', 'doubao-browser-fingerprint.json'))).toBe(true)
+      // 写在插件数据根下，不在 ~/.dsh
+      expect(path.endsWith('doubao-browser-fingerprint.json')).toBe(true)
+      expect(path.startsWith(home)).toBe(true)
+      expect(path).not.toContain(join('.dsh', ''))
       const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
         userAgent?: string
         referer?: string
@@ -91,7 +100,7 @@ describe('browser fingerprint', () => {
       writeBrowserFingerprint(fingerprintFromRequest(APP_URL, HEADERS)!)
       expect(readBrowserFingerprint()?.query.aid).toBe('497858')
 
-      writeFileSync(join(home, '.dsh', 'doubao-browser-fingerprint.json'), '{"userAgent":"x"}', 'utf8')
+      writeFileSync(join(home, 'doubao-browser-fingerprint.json'), '{"userAgent":"x"}', 'utf8')
       expect(readBrowserFingerprint()).toBeUndefined()
     })
   })

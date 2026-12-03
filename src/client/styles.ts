@@ -372,6 +372,18 @@ export const DOUBAO_CARD_CSS = `
 .dbq-pool-mode input:disabled { cursor: not-allowed; opacity: .45; }
 .dbq-pool-mode-hint { font-size: 11px; color: #9aa0a6; }
 
+/* 草稿标记：未保存的改动 */
+.dbq-pool-dirty {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-radius: 6px; font-size: 11px;
+  color: #e0c27a; background: rgba(251, 191, 36, .1);
+  border: 1px solid rgba(251, 191, 36, .3);
+}
+.dbq-pool-dirty-dot {
+  width: 6px; height: 6px; border-radius: 999px; background: #fbbf24; flex: none;
+}
+.dbq-pool-dirty button { font-size: 10.5px; padding: 2px 8px; border-radius: 5px; }
+
 .dbq-pool-empty { font-size: 12px; line-height: 18px; color: #9aa0a6; padding: 8px 0; }
 
 /* 表格：4 列 grid，带容器查询 */
@@ -470,5 +482,36 @@ export const DOUBAO_CARD_CSS = `
   .dbq-pool-thead, .dbq-pool-row { grid-template-columns: 22px minmax(0, 1.4fr) minmax(0, 1fr) 236px; }
   .dbq-pool-col-cool { display: none; }
   .dbq-pool-status-detail { display: none; }
+}
+
+/* ---- 忙碌遮罩（对标 workbuddy 的 BusyOverlay）-------------------- */
+/* 用 DSH 主题变量，跟随亮/暗主题；变量缺失时回退到深色可读值。 */
+.dbq-veil {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, .32));
+  backdrop-filter: var(--dsw-mask-blur, blur(2px));
+}
+.dbq-veil-card {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  max-width: min(340px, 80vw); padding: 16px 20px;
+  border: 1px solid var(--dsw-alias-border-l2, #2a2f38); border-radius: 12px;
+  background: var(--dsw-alias-bg-elevated, #1b1f26);
+  box-shadow: 0 12px 30px -14px rgba(0, 0, 0, .8);
+}
+.dbq-veil-text { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary, #e8eaed); text-align: center; }
+.dbq-veil-hint { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary, #9aa0a6); text-align: center; }
+.dbq-veil-spinner { width: 20px; height: 20px; color: var(--dsw-alias-label-secondary, #9aa0a6); animation: dbq-veil-spin 1.5s linear infinite; }
+.dbq-veil-spinner-track { opacity: .25; }
+.dbq-veil-spinner-arc { stroke-dasharray: 12 150; animation: dbq-veil-dash 1.5s ease-in-out infinite; }
+@keyframes dbq-veil-spin { to { transform: rotate(360deg); } }
+@keyframes dbq-veil-dash {
+  0% { stroke-dasharray: 1 150; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 90 150; stroke-dashoffset: -35px; }
+  100% { stroke-dasharray: 90 150; stroke-dashoffset: -124px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dbq-veil-spinner { animation: none; }
+  .dbq-veil-spinner-arc { animation: none; stroke-dasharray: 18 150; stroke-dashoffset: -3; }
 }
 `

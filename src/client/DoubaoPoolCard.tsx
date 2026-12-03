@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { DOUBAO_POOL_PATH, type DoubaoPoolView, type DoubaoPoolAccountView } from './contract.ts'
+import { BusyOverlay } from './BusyOverlay.tsx'
 
 /** Header every write carries — see the host route. */
 const WRITE_HEADERS = { 'x-dsh-doubao-write': '1' } as const
@@ -86,9 +87,29 @@ function statusOf(account: DoubaoPoolAccountView): { tone: string; text: string 
   return { tone: 'ok', text: '可用' }
 }
 
+/**
+ * 每个操作场景的遮罩文案。
+ *
+ * 遮罩只负责「显示什么」，文案由调用方按场景给 —— 各处的场景不同，
+ * 视觉与语义必须一致（这是 workbuddy 把它抽成共用组件的理由）。
+ */
+const BUSY_COPY: Record<string, { message: string; hint?: string }> = {
+  add: { message: '正在打开扫码窗口…', hint: '在弹出的浏览器里完成豆包登录，最长 5 分钟' },
+  remove: { message: '正在移除账号…', hint: '会一并清掉该账号的登录态与观测记录' },
+  'test-all': { message: '正在测试全部账号…', hint: '用只读接口逐个探测，不消耗推理额度' },
+  'test-one': { message: '正在测试该账号…' },
+  rename: { message: '正在读取账号昵称…' },
+  select: { message: '正在切换服务账号…' },
+  auto: { message: '正在恢复自动选号…' },
+  order: { message: '正在保存账号顺序…' },
+  failover: { message: '正在换号…' },
+}
+
 export function DoubaoPoolCard(): ReactElement | null {
   const [view, setView] = useState<DoubaoPoolView | null>(null)
   const [busy, setBusy] = useState(false)
+  /** 当前操作名，决定遮罩显示什么文案。 */
+  const [busyAction, setBusyAction] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const reload = useCallback(async (signal?: AbortSignal): Promise<void> => {
@@ -103,11 +124,13 @@ export function DoubaoPoolCard(): ReactElement | null {
     return () => { controller.abort(); clearInterval(timer) }
   }, [reload])
 
-  const act = useCallback(async (fn: () => Promise<DoubaoPoolView | null>): Promise<void> => {
+  const act = useCallback(async (fn: () => Promise<DoubaoPoolView | null>, action?: string): Promise<void> => {
     setBusy(true)
+    if (action !== undefined) setBusyAction(action)
     setError(null)
     const next = await fn()
     setBusy(false)
+    setBusyAction(null)
     if (next !== null) {
       setView(next)
       // 宿主在 payload 里回报的操作失败（例如扫码未完成）也要显示出来。
@@ -119,6 +142,33 @@ export function DoubaoPoolCard(): ReactElement | null {
 
   const current = view?.accounts.find(a => a.active)
   const autoMode = view?.activeAccountId === null
+
+  /**
+   * 模式开关的草稿。
+   *
+   * `null` = 还没编辑过，跟随服务端；有值 = 用户的未保存意图。
+   * 这样「服务端变了」和「用户改了没存」两件事分开表达，不会互相覆盖：
+   *   - 用户没动过 → 始终显示服务端真实状态
+   *   - 用户动过 → 显示草稿，并发起一个 dirty 标记
+   */
+  const [draftManualRaw, setDraftManual] = useState<boolean | null>(null)
+  const serverManual = !autoMode
+  const draftManual = draftManualRaw ?? serverManual
+  const modeDirty = draftManualRaw !== null && draftManualRaw !== serverManual
+
+  /**
+   * 服务端状态一变，且用户没有未保存的草稿 → 丢弃本地草稿，重新跟随服务端。
+   *
+   * 反例（不这么做会怎样）：用户点了「放弃」，但服务端因轮询返回了另一个
+   * 值，本地草稿会一直压着它，界面从此与服务端不一致。
+   */
+  useEffect(() => {
+    if (draftManualRaw !== null && draftManualRaw === serverManual) {
+      setDraftManual(null)
+    }
+  }, [serverManual, draftManualRaw])
+
+  const busyCopy = busyAction === null ? undefined : BUSY_COPY[busyAction]
 
   /**
    * 拖拽排序状态。
@@ -142,7 +192,7 @@ export function DoubaoPoolCard(): ReactElement | null {
     const next = [...ids]
     next.splice(fromIndex, 1)
     next.splice(toIndex, 0, fromId)
-    void act(() => postPool('order', { accountIds: next }))
+    void act(() => postPool('order', { accountIds: next }), 'order')
   }, [view, act])
 
   return (
@@ -160,24 +210,58 @@ export function DoubaoPoolCard(): ReactElement | null {
         )}
       </div>
 
-      {/* ---- 模式条 ---- */}
+      {/* ---- 模式条（草稿态）---- */}
+      {/*
+        偏好走草稿 + 保存，运行时事实（测试结果、登录态）立即生效 ——
+        这是 workbuddy 的「一种状态、两套写入」。理由：如果模式开关也立即写，
+        用户在自动/手动之间来回点一下就会产生两次真实写盘，而它本该像设置项
+        一样「改完确认才生效」。把这些混在一起，一次「保存」还会用旧草稿覆盖
+        刚测出的结果。
+      */}
       <div className="dbq-pool-modebar">
         <label className="dbq-pool-mode">
           <input
             type="checkbox"
-            checked={!autoMode}
+            checked={draftManual}
             disabled={busy || view === null || view.accounts.length === 0}
-            onChange={event => {
-              void act(() => event.currentTarget.checked
-                ? postPool('select', { accountId: current?.id })
-                : postPool('auto'))
-            }}
+            onChange={event => { setDraftManual(event.currentTarget.checked) }}
           />
           <span>手动指定账号</span>
         </label>
         <span className="dbq-pool-mode-hint">
-          {autoMode ? '自动：额度用尽时换下一个可用号' : '手动：固定用所选账号，不自动换号'}
+          {draftManual
+            ? '手动：固定用所选账号，不自动换号'
+            : '自动：额度用尽时换下一个可用号'}
         </span>
+        {modeDirty && (
+          <span className="dbq-pool-dirty">
+            <span className="dbq-pool-dirty-dot" />
+            未保存
+            <button
+              type="button"
+              className="dbq-pool-btn-primary"
+              disabled={busy}
+              onClick={() => {
+                const wantManual = draftManual
+                void act(
+                  () => wantManual
+                    ? postPool('select', { accountId: current?.id })
+                    : postPool('auto'),
+                  wantManual ? 'select' : 'auto',
+                ).then(() => { setDraftManual(wantManual) })
+              }}
+            >
+              保存
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => { setDraftManual(!autoMode) }}
+            >
+              放弃
+            </button>
+          </span>
+        )}
       </div>
 
       {/* ---- 空态 ---- */}
@@ -259,7 +343,7 @@ export function DoubaoPoolCard(): ReactElement | null {
                     type="button"
                     disabled={busy}
                     title="用只读接口测一次这个账号现在能不能用（不消耗推理额度）"
-                    onClick={() => { void act(() => postPool('test-one', { accountId: account.id })) }}
+                    onClick={() => { void act(() => postPool('test-one', { accountId: account.id }), 'test-one') }}
                   >
                     测试
                   </button>
@@ -267,7 +351,7 @@ export function DoubaoPoolCard(): ReactElement | null {
                     type="button"
                     disabled={busy}
                     title="从豆包账号信息接口拉取该账号的真实昵称"
-                    onClick={() => { void act(() => postPool('rename', { accountId: account.id })) }}
+                    onClick={() => { void act(() => postPool('rename', { accountId: account.id }), 'rename') }}
                   >
                     刷新昵称
                   </button>
@@ -275,7 +359,7 @@ export function DoubaoPoolCard(): ReactElement | null {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => { void act(() => postPool('select', { accountId: account.id })) }}
+                      onClick={() => { void act(() => postPool('select', { accountId: account.id }), 'select') }}
                     >
                       选用
                     </button>
@@ -285,7 +369,7 @@ export function DoubaoPoolCard(): ReactElement | null {
                       type="button"
                       className="dbq-pool-btn-danger"
                       disabled={busy}
-                      onClick={() => { void act(() => postPool('remove', { accountId: account.id })) }}
+                      onClick={() => { void act(() => postPool('remove', { accountId: account.id }), 'remove') }}
                     >
                       移除
                     </button>
@@ -303,7 +387,7 @@ export function DoubaoPoolCard(): ReactElement | null {
           type="button"
           className="dbq-pool-btn-primary"
           disabled={busy}
-          onClick={() => { void act(() => postPool('add')) }}
+          onClick={() => { void act(() => postPool('add'), 'add') }}
           title="会打开一个独立的浏览器窗口用于扫码登录，登录成功后该账号自动加入账户池"
         >
           {busy ? '扫码登录中…' : '+ 添加账号（打开扫码窗口）'}
@@ -311,7 +395,7 @@ export function DoubaoPoolCard(): ReactElement | null {
         <button
           type="button"
           disabled={busy || (view?.accounts.length ?? 0) === 0}
-          onClick={() => { void act(() => postPool('test-all')) }}
+          onClick={() => { void act(() => postPool('test-all'), 'test-all') }}
           title="逐个账号打只读接口，把结果写进池（不消耗推理额度）"
         >
           测试全部
@@ -319,18 +403,20 @@ export function DoubaoPoolCard(): ReactElement | null {
         <button
           type="button"
           disabled={busy || autoMode}
-          onClick={() => { void act(() => postPool('auto')) }}
+          onClick={() => { void act(() => postPool('auto'), 'auto') }}
         >
           恢复自动选号
         </button>
       </div>
-      {busy && (
-        <div className="dbq-pool-busy">
-          已在浏览器里打开扫码窗口，请在弹窗中完成豆包登录（最长 5 分钟）…
-        </div>
-      )}
 
       {error !== null && <div className="dbq-pool-error">{error}</div>}
+
+      {/* 忙碌遮罩：文案随操作变化，覆盖整个页面直到列表刷新落地 */}
+      <BusyOverlay
+        visible={busy}
+        message={busyCopy?.message ?? '处理中…'}
+        {...(busyCopy?.hint === undefined ? {} : { hint: busyCopy.hint })}
+      />
     </div>
   )
 }

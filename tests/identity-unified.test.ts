@@ -32,11 +32,17 @@ let saved: Record<string, string | undefined> = {}
 
 beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'dsh-identity-'))
-  saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME }
+  // 指纹文件现在读 $DSH_DOUBAO_DATA_DIR（插件数据已从 ~/.dsh 迁到 $DSH_HOME），
+  // 所以测试必须改这个变量，而不是伪造 USERPROFILE/HOME。
+  saved = {
+    USERPROFILE: process.env.USERPROFILE,
+    HOME: process.env.HOME,
+    DSH_DOUBAO_DATA_DIR: process.env.DSH_DOUBAO_DATA_DIR,
+  }
   process.env.USERPROFILE = home
   process.env.HOME = home
-  mkdirSync(join(home, '.dsh'), { recursive: true })
-  writeFileSync(join(home, '.dsh', 'doubao-browser-fingerprint.json'), JSON.stringify({
+  process.env.DSH_DOUBAO_DATA_DIR = home
+  writeFileSync(join(home, 'doubao-browser-fingerprint.json'), JSON.stringify({
     userAgent: 'Mozilla/5.0 Chrome/157 TestAgent',
     referer: 'https://www.doubao.com/chat/',
     secChUa: '"Chromium";v="157"',
@@ -46,7 +52,7 @@ beforeAll(() => {
 
 afterAll(() => {
   rmSync(home, { recursive: true, force: true })
-  for (const key of ['USERPROFILE', 'HOME'] as const) {
+  for (const key of ['USERPROFILE', 'HOME', 'DSH_DOUBAO_DATA_DIR'] as const) {
     if (saved[key] === undefined) delete process.env[key]
     else process.env[key] = saved[key]
   }

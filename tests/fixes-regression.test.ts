@@ -75,6 +75,8 @@ afterEach(async () => {
 })
 
 describe('DSH workspace tool routing', () => {
+  // 这个用例会起本地 shim 并发真实请求；默认 5s 在慢盘/慢网络上会误报超时
+  // （实测放宽后稳定通过）。超时是环境预算，不是断言。
   it('forwards DSH tools into work-task mode instead of refusing the turn', async () => {
     const realFetch = globalThis.fetch
     let chatCalls = 0
@@ -416,7 +418,9 @@ describe('model discovery and catalog completeness regressions', () => {
       },
     })
     const readCount = async (): Promise<number> => {
-      const models = await adapter.listModels('doubao')
+      // Provider id 是 `doubao-pro`（本插件与旧版 dsh-connect-doubao 并存，
+      // 两者必须用不同的 provider id，否则模型选择器里出现两个同名条目）。
+      const models = await adapter.listModels('doubao-pro')
       return models.length
     }
     expect(await readCount()).toBe(0)
