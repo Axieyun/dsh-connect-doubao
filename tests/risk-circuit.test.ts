@@ -32,6 +32,9 @@ beforeEach(() => {
   savedPath = process.env.DSH_DOUBAO_RISK_STATE_PATH
   dir = mkdtempSync(join(tmpdir(), 'dbq-circuit-'))
   process.env.DSH_DOUBAO_RISK_STATE_PATH = join(dir, 'risk.json')
+  // 数据目录也隔离：否则 currentAccount() 会读到本机**真实**账号池，
+  // 熔断键随机器而变，测试就变成「碰巧通过」。
+  process.env.DSH_DOUBAO_DATA_DIR = dir
   // 冷却时间设成一个可观测的值；最小间隔清零，避免节流干扰
   process.env.DSH_DOUBAO_RISK_COOLDOWN_MS = '60000'
   process.env.DSH_DOUBAO_MIN_INTERVAL_MS = '0'
@@ -41,6 +44,7 @@ afterEach(() => {
   if (savedPath === undefined) delete process.env.DSH_DOUBAO_RISK_STATE_PATH
   else process.env.DSH_DOUBAO_RISK_STATE_PATH = savedPath
   delete process.env.DSH_DOUBAO_RISK_COOLDOWN_MS
+  delete process.env.DSH_DOUBAO_DATA_DIR
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -138,11 +142,94 @@ describe('规则：用户要能看见换了号', () => {
    * 换号必须写进对话流，否则用户以为消息发给了别人 / 以为插件在乱答。
    * （workbuddy 的做法：「『134****7211』被限流，已改用池中另一个账号回答」）
    */
-  it('换号时注入可见提示，且带原因文案', () => {
+  it('换号时注入可见理由文案，且带原因', () => {
     const text = source()
     expect(text).toContain('POOL_FAILOVER_REASON')
     expect(text).toContain('已改用')
     // rate_limited 的原因文案要是「风控」类说法，不能是空
     expect(text).toMatch(/rate_limited: '/)
+  })
+})
+
+describe('规则：冷却阶梯 —— 第一次不该罚一小时', () => {
+  /**
+   * 实测（2026-12-04 04:16）：第一次撞 710022004 就被锁 60 分钟，而 doctor 的
+   * 上游探测早就通过了 —— 用户被一句「约 60 分钟后再试」白等了半小时。
+   * 所以冷却按连续触发次数递增：5 分钟 → 15 分钟 → 60 分钟。
+   */
+  it('基础时长是 5 分钟，阶梯是 1× / 3× / 12×', () => {
+    const text = source()
+    expect(text).toMatch(/DEFAULT_RISK_COOLDOWN_MS = 5 \* 60 \* 1000/)
+    expect(text).toMatch(/RISK_COOLDOWN_LADDER[^=]*= \[1, 3, 12\]/)
+  })
+
+  it('档位按 strikes 取，且不会越界', () => {
+    const text = source()
+    expect(text).toMatch(/const strikes = state\?\.strikes\?\.\[key\] \?\? 0/)
+    expect(text).toMatch(/Math\.min\(strikes, RISK_COOLDOWN_LADDER\.length - 1\)/)
+  })
+
+  /** 反例：一次成功之后还继续按高档罚 → 偶发抖动会累积成永久降频。 */
+  it('成功请求清零 strikes（下次回到第一档）', () => {
+    const text = source()
+    const start = text.indexOf('export function clearRiskCircuit')
+    const end = text.indexOf('function delay(', start)
+    expect(start).toBeGreaterThan(-1)
+    const body = text.slice(start, end)
+    expect(body).toMatch(/delete strikes\[key\]/)
+  })
+
+  it('环境变量仍然能覆盖基础时长（0 = 关掉熔断）', () => {
+    const text = source()
+    expect(text).toMatch(/envDuration\('DSH_DOUBAO_RISK_COOLDOWN_MS', DEFAULT_RISK_COOLDOWN_MS\)/)
+    expect(text).toMatch(/if \(baseCooldownMs <= 0\) return/)
+  })
+
+  it('日志带账号与档位，便于排查', () => {
+    expect(source()).toMatch(/strike \$\{strikes \+ 1\}/)
+  })
+})
+
+describe('规则：--verify 不许说谎', () => {
+  /**
+   * 实测（2026-12-04 04:10）：`--verify` 打印「已打开官方页面」，但实际上什么都
+   * 没启动（9333 无监听），两个浏览器 profile 还都是登出状态 —— 用户去「过滑块」
+   * 时只有一句撒谎的确认可看。
+   */
+  const doctor = (): string => readFileSync(join(root, 'src/cli-doctor.ts'), 'utf8')
+
+  it('会先探测页面登录状态，未登录时明确告知', () => {
+    const text = doctor()
+    expect(text).toContain('describeOfficialPage')
+    expect(text).toMatch(/还没登录/)
+  })
+
+  it('打开失败时报错退出，不假装成功', () => {
+    const text = doctor()
+    const idx = text.indexOf('没能打开官方浏览器')
+    expect(idx).toBeGreaterThan(-1)
+    expect(text.slice(idx, idx + 400)).toMatch(/process\.exitCode = 1/)
+  })
+
+  /** 用户实测：官方 UI 根本不弹滑块，所以「过滑块」不是唯一出路。 */
+  it('说明 710022004 可能没有可人工过的验证面，并指向 --resume', () => {
+    const text = doctor()
+    expect(text).toMatch(/没有给出人工验证面|没有人工验证面/)
+    expect(text).toMatch(/--resume/)
+  })
+
+  /**
+   * 浏览器必须**活过 CLI**。
+   *
+   * 实测（2026-12-04 04:10）：只 `unref()` 不够 —— 浏览器是 CLI 的子进程，CLI
+   * 一退它就死。`--verify` 打印「已打开官方页面」而用户什么都看不到（9333 无监听）。
+   * 这条命令的全部意义就是让真人在 CLI 结束后继续用那个窗口。
+   */
+  it('启动浏览器时用 detached，保证父进程退出后窗口还在', () => {
+    const relay = readFileSync(join(root, 'src/doubao-browser-relay.ts'), 'utf8')
+    const idx = relay.indexOf('spawn(executable, [')
+    expect(idx).toBeGreaterThan(-1)
+    const around = relay.slice(idx, idx + 700)
+    expect(around).toContain('detached: true')
   })
 })

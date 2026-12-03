@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Risk-control recovery semantics.
  *
  * Two failures share the code 710022004 and must NOT share a message:
@@ -41,6 +41,9 @@ beforeEach(() => {
   statePath = join(directory, 'circuit.json')
   process.env.DSH_DOUBAO_BROWSER_RELAY = '0'
   process.env.DSH_DOUBAO_RISK_STATE_PATH = statePath
+  // 数据目录也隔离：否则 currentAccount() 会读到本机**真实**账号池，
+  // 熔断键随机器而变，测试就变成「碰巧通过」。
+  process.env.DSH_DOUBAO_DATA_DIR = directory
   process.env.DSH_DOUBAO_RISK_COOLDOWN_MS = '0'
   process.env.DSH_DOUBAO_MIN_INTERVAL_MS = '0'
   delete process.env.DSH_DOUBAO_TASK
@@ -56,6 +59,7 @@ afterEach(() => {
     'DSH_DOUBAO_MIN_INTERVAL_MS',
     'DSH_DOUBAO_TASK',
   ]) delete process.env[name]
+  delete process.env.DSH_DOUBAO_DATA_DIR
 })
 
 describe('risk-control recovery', () => {

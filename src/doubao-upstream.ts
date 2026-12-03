@@ -1625,7 +1625,24 @@ async function streamOnce(
  * slower than a human typing a follow-up.
  */
 const DEFAULT_NODE_INTERVAL_MS = 2_000
-const DEFAULT_RISK_COOLDOWN_MS = 60 * 60 * 1000
+/**
+ * 第一次触发风控时的基础冷却时长。
+ *
+ * 从 60 分钟降到 5 分钟（2026-12-04）：实测这类拒绝多半是短时波动，一次就锁
+ * 一小时会把「上游早就恢复」误判成「还在冷却」，用户只能干等。
+ * 连续触发时按 {@link RISK_COOLDOWN_LADDER} 放大，真正被针对的账号仍会被压到
+ * 低频。
+ */
+const DEFAULT_RISK_COOLDOWN_MS = 5 * 60 * 1000
+
+/**
+ * 冷却放大阶梯：第 N 次连续触发用第 N 档。
+ *
+ * 第一档 1×（5 分钟）、第二档 3×（15 分钟）、之后 12×（60 分钟）。
+ * 形状比数值重要：短的第一档保证一次抖动不罚一小时，长的末档保证真的被针对时
+ * 不会高频骚扰上游。
+ */
+const RISK_COOLDOWN_LADDER: readonly number[] = [1, 3, 12]
 let nodeQueue: Promise<unknown> = Promise.resolve()
 let lastNodeAttemptAt = 0
 
@@ -1640,6 +1657,13 @@ let lastNodeAttemptAt = 0
 interface RiskCircuitState {
   /** 逐账号的冷却截止时间（epoch ms）。 */
   accounts?: Record<string, number>
+  /**
+   * 逐账号连续触发次数，用来选 {@link RISK_COOLDOWN_LADDER} 的档位。
+   *
+   * 一次成功请求会把它清零（见 `clearRiskCircuit`），所以「偶尔抖一下」永远
+   * 停留在第一档。
+   */
+  strikes?: Record<string, number>
   /**
    * 旧版的全局截止时间。**保留字段只为能被解析出来，不再生效。**
    *
@@ -1706,18 +1730,31 @@ function enforceRiskCircuit(): void {
 
 function openRiskCircuit(error: unknown): void {
   if (!(error instanceof DoubaoUpstreamError) || error.code !== CODE_RATE_LIMITED) return
-  const cooldownMs = envDuration('DSH_DOUBAO_RISK_COOLDOWN_MS', DEFAULT_RISK_COOLDOWN_MS)
-  if (cooldownMs <= 0) return
+  const baseCooldownMs = envDuration('DSH_DOUBAO_RISK_COOLDOWN_MS', DEFAULT_RISK_COOLDOWN_MS)
+  if (baseCooldownMs <= 0) return
   const path = riskStatePath()
   const key = riskAccountKey()
+  const state = readRiskState()
+  const strikes = state?.strikes?.[key] ?? 0
+  const step = RISK_COOLDOWN_LADDER[Math.min(strikes, RISK_COOLDOWN_LADDER.length - 1)] ?? 1
+  const cooldownMs = baseCooldownMs * step
   const until = Date.now() + cooldownMs
   // 保留其它账号的冷却；旧版全局 `until` 在这里被丢弃 —— 现在已经知道
   // 这次风控属于哪个账号，不该再连累别人。
-  const accounts = { ...readRiskState()?.accounts }
+  const accounts = { ...state?.accounts }
   accounts[key] = until
+  const nextStrikes = { ...state?.strikes }
+  nextStrikes[key] = strikes + 1
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify({ accounts, updatedAt: new Date().toISOString() }), 'utf8')
-  process.stderr.write(`[circuit] opened for ${Math.ceil(cooldownMs / 60_000)}m after 710022004\n`)
+  writeFileSync(
+    path,
+    JSON.stringify({ accounts, strikes: nextStrikes, updatedAt: new Date().toISOString() }),
+    'utf8',
+  )
+  process.stderr.write(
+    `[circuit] opened for ${Math.ceil(cooldownMs / 60_000)}m after 710022004 `
+    + `(account ${key}, strike ${strikes + 1})\n`,
+  )
 }
 
 /** Milliseconds left on the local risk cooldown (0 when it is not open). */
@@ -1738,8 +1775,11 @@ export function clearRiskCircuit(): void {
   if ((own === undefined || own <= 0) && !hasLegacy) return
   const accounts = { ...state.accounts }
   delete accounts[key]
+  // 成功 = 这个账号现在没事，连续触发计数一起清零，下次从 5 分钟档重新开始。
+  const strikes = { ...state.strikes }
+  delete strikes[key]
   try {
-    writeFileSync(path, JSON.stringify({ accounts, updatedAt: new Date().toISOString() }), 'utf8')
+    writeFileSync(path, JSON.stringify({ accounts, strikes, updatedAt: new Date().toISOString() }), 'utf8')
   } catch { /* 清理失败不影响请求本身 */ }
 }
 

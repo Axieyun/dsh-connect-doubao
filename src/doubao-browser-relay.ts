@@ -195,7 +195,20 @@ async function ensureChatTarget(port: number): Promise<CdpTarget> {
       '--no-first-run',
       '--no-default-browser-check',
       CHAT_URL,
-    ], { stdio: 'ignore' })
+    ], {
+      stdio: 'ignore',
+      /**
+       * `detached` 不是可选的。
+       *
+       * 实测（2026-12-04 04:10）：只做 `unref()` 时浏览器是 CLI 的子进程，CLI 一
+       * 退出它就跟着被杀 —— `--verify` 打印「已打开官方页面」，用户回头看却什么
+       * 都没有（9333 无监听）。而这条命令的**全部意义**就是让一个真人在 CLI 结束
+       * 之后继续用那个窗口过验证。
+       *
+       * `detached: true` 在 Windows 上创建独立的进程组，父进程退出不影响它。
+       */
+      detached: true,
+    })
     // The browser is a shared user-facing service, not a reason the plugin CLI
     // or host must stay alive after its own work has finished.
     browserProcess.unref()

@@ -368,12 +368,47 @@ async function runCli(): Promise<void> {
     return
   }
   if (process.argv.includes('--verify')) {
-    const url = await openOfficialChat()
-    process.stdout.write(
-      `已打开官方页面：${url}\n`
-      + '如果页面出现滑块/人机验证，请在这一个人工浏览器里完成它（插件不会绕过）。\n'
-      + '验证完成后运行：dsh-connect-doubao-doctor --resume\n',
-    )
+    /**
+     * 这里原来无条件打印「已打开官方页面」，但实测（2026-12-04 04:10）它什么都没
+     * 启动：9333 端口无监听，两个浏览器 profile 也都是登出状态。用户按提示去
+     * 「过滑块」时，看到的只是一句撒谎的确认。
+     *
+     * 现在的行为分三种，各自说清：
+     *   1. 浏览器确实起来了且**已登录** → 提示在里面手动过验证（如果有）。
+     *   2. 浏览器起来了但**没登录** → 明说必须先扫码登录同一账号，否则过不了任何东西。
+     *   3. 起不来 → 报错，别假装成功。
+     *
+     * 同时把一件事实讲清楚：710022004 **不一定**对应一个可人工完成的验证面
+     * （用户实测官方 UI 里根本不弹滑块），所以「过滑块」不是唯一出路，
+     * `--resume` 解除本地冷却常常就够。
+     */
+    try {
+      const url = await openOfficialChat()
+      const state = await describeOfficialPage()
+      process.stdout.write(`已打开官方页面：${url}\n`)
+      if (state.signedIn) {
+        process.stdout.write(
+          '如果页面出现滑块/人机验证，请在这一个人工浏览器里完成它（插件不会绕过）。\n'
+          + '完成后运行：dsh-connect-doubao-doctor --resume\n',
+        )
+      } else {
+        process.stdout.write(
+          '⚠ 这个浏览器**还没登录**：页面显示「登录」。\n'
+          + '  要在浏览器里过验证，得先在同一窗口扫码登录与插件相同的豆包账号，否则过不了任何东西。\n'
+          + '  另一种更省事的选择：登录豆包桌面端在里面正常聊一句 —— 直连用的就是桌面端的 cookie。\n'
+          + '  如果你根本看不到任何可点的验证，那说明 710022004 这次没有给出人工验证面，\n'
+          + '  直接运行 `dsh-connect-doubao-doctor --resume` 解除本地冷却即可（冷却只是插件自己的计时）。\n',
+        )
+      }
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error)
+      process.stderr.write(
+        `没能打开官方浏览器：${message}\n`
+        + '  直连请求用的是豆包桌面端的 cookie，所以也可以在桌面端里正常聊一句来恢复。\n'
+        + '  只想解除插件的本地冷却：dsh-connect-doubao-doctor --resume\n',
+      )
+      process.exitCode = 1
+    }
     return
   }
   if (process.argv.includes('--resume')) {
@@ -385,6 +420,49 @@ async function runCli(): Promise<void> {
   const report = await runDoctor()
   process.stdout.write(json ? JSON.stringify(report, null, 2) + '\n' : renderText(report) + '\n')
   process.exitCode = report.ok ? 0 : 1
+}
+
+/**
+ * 读官方页面，判断当前浏览器**是否已登录**。
+ *
+ * 只看页面自己说的话（「登录」还是账号相关的词），不去猜 token —— 这一层的目的
+ * 只有一个：不要在用户没登录的时候，把他引导去「过滑块」。
+ */
+async function describeOfficialPage(): Promise<{ signedIn: boolean, snippet: string }> {
+  const port = Number(process.env.DSH_DOUBAO_RELAY_PORT ?? 9333)
+  const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Array<{
+    type?: string
+    url?: string
+    webSocketDebuggerUrl?: string
+  }>
+  const page = list.find(t => t.type === 'page' && (t.url ?? '').includes('doubao.com'))
+  if (page?.webSocketDebuggerUrl === undefined) return { signedIn: false, snippet: '（没找到豆包页面）' }
+
+  return await new Promise((resolve) => {
+    const ws = new WebSocket(page.webSocketDebuggerUrl as string)
+    const done = (value: { signedIn: boolean, snippet: string }): void => {
+      try { ws.close() } catch { /* 已经关了 */ }
+      resolve(value)
+    }
+    const timer = setTimeout(() => done({ signedIn: false, snippet: '（读取页面超时）' }), 8000)
+    ws.addEventListener('error', () => { clearTimeout(timer); done({ signedIn: false, snippet: '（连接页面失败）' }) })
+    ws.addEventListener('open', () => {
+      ws.send(JSON.stringify({
+        id: 1,
+        method: 'Runtime.evaluate',
+        params: { expression: 'document.body.innerText.slice(0, 600)', returnByValue: true },
+      }))
+    })
+    ws.addEventListener('message', (event) => {
+      clearTimeout(timer)
+      let message: { result?: { result?: { value?: unknown } } }
+      try { message = JSON.parse(String((event as MessageEvent).data)) } catch { done({ signedIn: false, snippet: '（解析失败）' }); return }
+      const text = typeof message.result?.result?.value === 'string' ? message.result.result.value : ''
+      // 页面顶部有独立的「登录」入口，登出态一定会出现它；登录态不会。
+      const signedOut = /(^|\n)登录(\n|$)/.test(text) || /扫码登录|请登录|立即登录/.test(text)
+      done({ signedIn: !signedOut && text.trim() !== '', snippet: text.slice(0, 160) })
+    })
+  })
 }
 
 if (process.argv[1] && /cli-doctor\.(js|ts|mjs)$/.test(process.argv[1])) {
