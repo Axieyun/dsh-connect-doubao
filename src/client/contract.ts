@@ -244,6 +244,20 @@ export function toolEmulationOf(configured: unknown): boolean {
   return value === true
 }
 
+/** 生图开关的字段名。 */
+export const DOUBAO_IMAGE_TOOL_FIELD = 'imageToolEnabled'
+
+/**
+ * 读生图开关。
+ *
+ * 与主机侧的同名判断同一条判据：只有明确的 `true` 才算开。这个默认值方向
+ * 不能反 —— 它花的是用户额度，缺字段必须读成「未授权」。
+ */
+export function imageToolEnabledOf(configured: unknown): boolean {
+  const value = (configured as { imageToolEnabled?: unknown } | undefined)?.imageToolEnabled
+  return value === true
+}
+
 /** Clamp a percentage into the 0-100 range the bars render. */
 export function clampPercent(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0

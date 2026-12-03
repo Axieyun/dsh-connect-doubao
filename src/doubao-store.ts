@@ -38,6 +38,7 @@ import {
   PROFILE_DIR_FIELD,
   TOOL_EMULATION_FIELD,
   enabledIdsOf,
+  imageToolEnabledOf,
   profileDirOf,
   type DoubaoSettings,
 } from './doubao-config.ts'
@@ -91,12 +92,15 @@ export function withStoredSettings(config: unknown, path: string = settingsFileP
     enabledModelIds: enabledIdsOf(config) ?? [],
     toolEmulation: (config as { toolEmulation?: unknown } | undefined)?.toolEmulation !== false,
     profileDir: profileDirOf(config) ?? '',
+    // 生图开关默认 false —— 花的是用户额度，缺字段必须读成「未授权」。
+    imageToolEnabled: imageToolEnabledOf(config),
   }
   const stored = readStoredSettings(path)
   return {
     enabledModelIds: stored.enabledModelIds ?? base.enabledModelIds,
     toolEmulation: stored.toolEmulation ?? base.toolEmulation,
     profileDir: stored.profileDir ?? base.profileDir,
+    imageToolEnabled: stored.imageToolEnabled ?? base.imageToolEnabled,
   }
 }
 

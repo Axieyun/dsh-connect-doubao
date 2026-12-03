@@ -35,6 +35,8 @@ import {
   enabledModelIdsOf,
   DOUBAO_TOOL_EMULATION_FIELD,
   toolEmulationOf,
+  DOUBAO_IMAGE_TOOL_FIELD,
+  imageToolEnabledOf,
   formatCountdown,
   formatCompactTokens,
 } from './contract.ts'
@@ -682,6 +684,28 @@ export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
     }
   }, [persistField, t])
 
+  /**
+   * 生图工具开关。
+   *
+   * 和上面那个「工具模拟」不是一个东西，所以分成两行：
+   *   - 工具模拟：让豆包能**调用** Harness 的本地工具（读写文件等）；
+   *   - 生图：让豆包能**被调用**去生图（`doubao_draw_image`），花账号额度。
+   * 合成一个开关会让「我只是想让它能读文件」变成「顺便授权它花我额度」。
+   */
+  const imageToolOn = imageToolEnabledOf(configured)
+  const [imageToolError, setImageToolError] = useState<string | null>(null)
+  const onToggleImageTool = useCallback(async (next: boolean): Promise<void> => {
+    setImageToolError(null)
+    try {
+      const committed = imageToolEnabledOf(await persistField(DOUBAO_IMAGE_TOOL_FIELD, next))
+      if (committed !== next) {
+        setImageToolError(t('models.saveFailed', { reason: '已写入磁盘，但回读的值与提交的不一致' }))
+      }
+    } catch (error: unknown) {
+      setImageToolError(t('models.saveFailed', { reason: (error as Error)?.message ?? 'unknown error' }))
+    }
+  }, [persistField, t])
+
   // ---- session ----------------------------------------------------------
   /**
    * The session, read from its own route.
@@ -1117,6 +1141,33 @@ export function DoubaoQuotaCard(props: DoubaoCardProps): ReactElement {
         </label>
         {toolsOn && <div className="dbq-note dbq-warn">{t('tools.warning')}</div>}
         {toolsError !== null && <span className="dbq-error">{toolsError}</span>}
+      </div>
+
+      {/* ---- 生图工具（doubao_draw_image）------------------------------ */}
+      {/*
+        单独一节，不并进上面的「工具模拟」：那是「让豆包能调用本地工具」，
+        这是「让模型能消耗你的账号额度去生图」。合成一个开关会让只想开放
+        读文件的人顺手授权了花钱。
+      */}
+      <div className="dbq-section">
+        <div className="dbq-section-title">
+          <span>{t('imageTool.title')}</span>
+          <span className="dbq-count">{imageToolOn ? t('tools.enabled') : t('tools.disabled')}</span>
+        </div>
+        <div className="dbq-note">{t('imageTool.note')}</div>
+        <label className="dbq-model">
+          <input
+            type="checkbox"
+            checked={imageToolOn}
+            disabled={!canWrite}
+            onChange={event => void onToggleImageTool(event.currentTarget.checked)}
+          />
+          <span className="dbq-model-main">
+            <span className="dbq-model-name"><span>{t('imageTool.toggle')}</span></span>
+          </span>
+        </label>
+        {imageToolOn && <div className="dbq-note dbq-warn">{t('imageTool.warning')}</div>}
+        {imageToolError !== null && <span className="dbq-error">{imageToolError}</span>}
       </div>
     </div>
   )

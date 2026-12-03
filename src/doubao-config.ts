@@ -58,6 +58,16 @@ export interface DoubaoSettings {
    * `Default\Network\Cookies`) before it is stored.
    */
   profileDir: string
+  /**
+   * 允许模型自主调用 `doubao_draw_image`（豆包 Seedream 生图）。
+   *
+   * 默认**关**：一次调用会消耗账号额度，而额度是用户自己的资源。
+   * 装了插件不等于授权模型替你花钱 —— 与 workbuddy 的 `imageToolEnabled`
+   * 同一个判断（它的注释写得很清楚：absence is never consent）。
+   *
+   * 关掉时工具不注册，模型看不见它，也就不会去调。
+   */
+  imageToolEnabled: boolean
 }
 
 /** The settings field holding the tool-emulation switch. */
@@ -76,6 +86,18 @@ export function profileDirOf(config: unknown): string | undefined {
 export function toolEmulationOf(config: unknown): boolean {
   const value = (config as { toolEmulation?: unknown } | undefined)?.toolEmulation
   return value !== false
+}
+
+/**
+ * 生图工具的开关；默认 **false**。
+ *
+ * 与 {@link toolEmulationOf} 的默认值方向相反，理由是后果不同：
+ * 工具模拟省的是麻烦，生图花的是用户自己的额度。默认值必须偏向「不花钱」，
+ * 否则一次升级就把所有用户的额度暴露给模型。
+ */
+export function imageToolEnabledOf(config: unknown): boolean {
+  const value = (config as { imageToolEnabled?: unknown } | undefined)?.imageToolEnabled
+  return value === true
 }
 
 /** Whether the user has ever saved a selection (i.e. the field is not the default). */
@@ -128,6 +150,8 @@ export const Config: z<DoubaoSettings> = z.object({
     .description('使用提示词模拟工具调用（OpenAI tools → doubao-tool 围栏 → tool_calls），让豆包及客户端接入的第三方模型能驱动 Harness 的本地工具。默认开启。'),
   profileDir: asVolatile(z.string().default(''))
     .description('豆包客户端 User Data 目录。留空表示自动探测（%LOCALAPPDATA%、%APPDATA%、运行中客户端的 --user-data-dir、全盘扫描）。只有当豆包把数据放在自动探测找不到的位置时才需要填。'),
+  imageToolEnabled: asVolatile(z.boolean().default(false))
+    .description('允许模型自主调用 doubao_draw_image（豆包 Seedream 生图）。默认关闭：一次生图会消耗账号额度，装插件不等于授权模型替你消耗额度。关闭时工具根本不会注册，模型看不见它。'),
 })
 
 /**

@@ -79,6 +79,11 @@ export const zh = {
   'tools.enabled': '已开启',
   'tools.disabled': '已关闭',
 
+  'imageTool.title': '豆包生图（doubao_draw_image）',
+  'imageTool.toggle': '允许模型调用豆包 Seedream 生图',
+  'imageTool.note': '开启后模型可以调用 doubao_draw_image，用你自己的豆包账号出图。走的是和「豆包 生图」模型完全相同的路径（Seedream），所以账号池换号、风控熔断、登录态刷新都一并复用。只支持文生图：没有参考图输入，也不能指定尺寸。',
+  'imageTool.warning': '一次生图会消耗你账号的额度。默认关闭就是这个原因 —— 装插件不等于授权模型替你消耗额度。',
+
   'auth.title': '登录方式',
   'auth.signedIn': '已登录',
   'auth.signedOut': '未登录',
@@ -191,6 +196,11 @@ export const en: Record<DoubaoCardKey, string> = {
   'tools.warning': 'When on, Doubao can call tools declared for this DSH request. Check the current workspace and session permissions first; this plugin does not bypass Harness authorization.',
   'tools.enabled': 'On',
   'tools.disabled': 'Off',
+
+  'imageTool.title': 'Doubao image generation (doubao_draw_image)',
+  'imageTool.toggle': 'Let the model call Doubao Seedream to draw images',
+  'imageTool.note': 'When on, the model can call doubao_draw_image and generate images with your own Doubao account. It uses exactly the same path as the 「豆包 生图」 model (Seedream), so account-pool failover, the risk circuit and sign-in refresh all apply. Text-to-image only: no reference image input, and the size cannot be specified.',
+  'imageTool.warning': 'Each generation spends your account quota. That is why it is off by default — installing a plugin is not consent to spend your quota.',
 
   'auth.title': 'Sign-in',
   'auth.signedIn': 'Signed in',

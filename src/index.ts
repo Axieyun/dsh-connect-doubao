@@ -37,7 +37,8 @@ import {
   DOUBAO_PROVIDER_DISPLAY_NAME,
   enabledModelsOf,
 } from './doubao-catalog.ts'
-import { effectiveIds, profileDirOf, toolEmulationOf } from './doubao-config.ts'
+import { effectiveIds, imageToolEnabledOf, profileDirOf, toolEmulationOf } from './doubao-config.ts'
+import { createDoubaoImageTool } from './doubao-image-tool.ts'
 import { writeStoredSetting, readStoredSettings, withStoredSettings } from './doubao-store.ts'
 import { ensureDefaultAccount } from './doubao-accounts.ts'
 import { hasBrowserCredentials } from './doubao-auth.ts'
@@ -210,7 +211,7 @@ export function settingsNamespaceOf(ctx: unknown): string {
  * releases the shim's port, the adapter, the directory entry, the discovery
  * callback and the HTTP routes — nothing outlives the plugin.
  */
-export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabledModelIds: [], toolEmulation: true, profileDir: '' }): void {
+export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabledModelIds: [], toolEmulation: true, profileDir: '', imageToolEnabled: false }): void {
   let shim: ReturnType<typeof createDoubaoShim> | undefined
   let adapterRelease: DoubaoAdapterRelease | undefined
   let directoryRelease: (() => void) | undefined
@@ -327,6 +328,62 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
     }
 
     /**
+     * 生图工具（`doubao_draw_image`）的挂载机。
+     *
+     * 参考：dsh-connect-workbuddy 的 `mountOptionalTool` —— 三条判断都沿用：
+     *
+     *   1. `tools` 服务可能晚于 apply 出现，所以用 `ctx.inject(['tools'])` 等它，
+     *      而不是在 apply 里探一下就完事。探一下的写法在服务尚未挂载时静默拿到
+     *      undefined，工具就**永远不存在**了 —— 本插件的 settings 行曾经因为
+     *      同样的写法整块消失，见上面那段注释。
+     *   2. 开关每次读**活配置**：它是 volatile 字段，host 只广播
+     *      `loader/volatile-update`，不会重跑 apply。
+     *   3. 关掉时必须 `dispose()`，否则模型仍看得见一个「调了就被拒」的工具。
+     *
+     * 与 workbuddy 的不同：那边按区域分别 opt-in（两个网关各有开关）；豆包
+     * 只有一个网关，所以一个开关就够。
+     */
+    type ToolsServiceLike = { register(definition: unknown): () => void }
+    let toolsService: ToolsServiceLike | undefined
+    let disposeImageTool: (() => void) | undefined
+    const syncImageTool = (value: DoubaoSettings): void => {
+      if (disposed) return
+      const wanted = imageToolEnabledOf(value)
+      if (wanted && disposeImageTool === undefined && toolsService !== undefined) {
+        try {
+          disposeImageTool = toolsService.register(createDoubaoImageTool())
+        } catch (error: unknown) {
+          ctx.logger.error('dsh-connect-doubao: 生图工具注册失败', error)
+        }
+        return
+      }
+      if (!wanted && disposeImageTool !== undefined) {
+        disposeImageTool()
+        disposeImageTool = undefined
+      }
+    }
+    try {
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['tools'], (toolsCtx: never) => {
+          const child = toolsCtx as unknown as {
+            tools?: ToolsServiceLike
+            effect?: (fn: () => unknown) => unknown
+          }
+          toolsService = child.tools
+          if (toolsService === undefined) return
+          syncImageTool(current)
+          child.effect?.(() => () => {
+            disposeImageTool?.()
+            disposeImageTool = undefined
+            toolsService = undefined
+          })
+        })
+      }
+    } catch (error: unknown) {
+      ctx.logger.error('dsh-connect-doubao: 生图工具挂载失败', error)
+    }
+
+    /**
      * Settings presentation, via a NESTED `ctx.inject(['settings'], ...)`.
      *
      * This used to be a soft `ctx.get('settings')` probe at apply time, and that
@@ -430,6 +487,8 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
       // so the discovery closure below sees the new selection.
       if (next !== undefined) current = next
       setEnabledModelIds(effectiveIds(current))
+      // 生图开关跟着活配置走：用户从开改成关，工具必须当轮就消失。
+      syncImageTool(current)
       notifyAdapters()
     }
     try {
