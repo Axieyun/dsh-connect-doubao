@@ -400,4 +400,6 @@ export interface DoubaoPoolView {
   error?: string
   /** 批量测试耗时（毫秒），仅在 test-all 的响应里出现。 */
   testedAt?: number
+  /** 已保存的手动顺序（账号 id），拖拽据此算出新顺序。 */
+  manualOrder?: string[]
 }

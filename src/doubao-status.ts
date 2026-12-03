@@ -30,9 +30,11 @@ import {
   currentAccount,
   setActiveAccount,
   setManualOrder,
+  currentManualOrder,
   nextCandidate,
   forgetAccount,
 } from './doubao-pool-runtime.ts'
+import { applyManualOrder } from './doubao-order.ts'
 import { readPoolProbes, writePoolProbes } from './doubao-pool-store.ts'
 import type { DoubaoPoolProbe } from './doubao-pool.ts'
 import {
@@ -730,13 +732,21 @@ export interface DoubaoPoolView {
     message: string | null
   }>
   activeAccountId: string | null
+  /** 已保存的手动顺序（账号 id），前端拖拽据此算出新顺序。 */
+  manualOrder?: string[]
 }
 
 function poolView(): DoubaoPoolView {
   const probes = readPoolProbes()
   const active = currentAccount()
   const now = Date.now()
-  const accounts = readAccountRoster().map(account => {
+  // 按用户的手动顺序排列，并把该顺序一起返回：
+  //   - 与 rankPool 用同一份 manualOrder，避免「池卡一个顺序、选号另一个顺序」
+  //     （workbuddy 踩过的坑：用户排完序，另一处视图仍按 Host 顺序显示）
+  //   - 前端拖拽需要知道「当前已保存的顺序」才能算出新顺序
+  const manualOrder = currentManualOrder()
+  const ordered = applyManualOrder(readAccountRoster(), manualOrder)
+  const accounts = ordered.map(account => {
     const probe = probes[account.id]
     const excludedBy = probe === undefined ? null : probe.outcome
     const recoversInMs = probe?.retryAtMs !== undefined
@@ -753,7 +763,7 @@ function poolView(): DoubaoPoolView {
       message: probe?.message?.slice(0, 200) ?? null,
     }
   })
-  return { accounts, activeAccountId: active?.id ?? null }
+  return { accounts, activeAccountId: active?.id ?? null, manualOrder }
 }
 
 /**

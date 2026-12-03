@@ -382,7 +382,7 @@ export const DOUBAO_CARD_CSS = `
 }
 .dbq-pool-thead, .dbq-pool-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.3fr) 54px 244px;
+  grid-template-columns: 22px minmax(0, 1.7fr) minmax(0, 1.3fr) 54px 244px;
   align-items: center;
   column-gap: 10px;
   padding: 9px 12px;
@@ -401,6 +401,22 @@ export const DOUBAO_CARD_CSS = `
   box-shadow: inset 3px 0 0 0 #4a9eff, inset 0 0 0 1px rgba(74, 158, 255, .18);
 }
 .dbq-pool-row-current:hover { background: rgba(86, 134, 254, .1); }
+
+/* 拖拽：手柄、拖起态、落点指示线 */
+.dbq-pool-col-grip {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; letter-spacing: -1px;
+  color: #5b6169; cursor: grab; user-select: none;
+  border-radius: 4px; padding: 2px 0;
+}
+.dbq-pool-col-grip:hover { color: #9aa0a6; background: rgba(255, 255, 255, .06); }
+.dbq-pool-col-grip:active { cursor: grabbing; }
+.dbq-pool-row-dragging { opacity: .45; }
+/* 落点：整行描一圈虚线，比单像素插入线更容易看见 */
+.dbq-pool-row-drop {
+  box-shadow: inset 0 0 0 1px #4a9eff, inset 3px 0 0 0 #4a9eff;
+  background: rgba(74, 158, 255, .1);
+}
 
 .dbq-pool-col-account { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .dbq-pool-account-name {
@@ -451,7 +467,7 @@ export const DOUBAO_CARD_CSS = `
 
 /* 窄容器：收起冷却列与状态详情 */
 @container (max-width: 620px) {
-  .dbq-pool-thead, .dbq-pool-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 236px; }
+  .dbq-pool-thead, .dbq-pool-row { grid-template-columns: 22px minmax(0, 1.4fr) minmax(0, 1fr) 236px; }
   .dbq-pool-col-cool { display: none; }
   .dbq-pool-status-detail { display: none; }
 }

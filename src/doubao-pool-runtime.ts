@@ -27,6 +27,7 @@ import {
   clearPoolProbe,
 } from './doubao-pool-store.ts'
 import { readAccountRoster, DEFAULT_ACCOUNT_ID } from './doubao-accounts.ts'
+import { readManualOrder, writeManualOrder } from './doubao-order.ts'
 import type { DoubaoErrorKind } from './doubao-upstream.ts'
 
 /**
@@ -73,7 +74,7 @@ export function currentAccount(): DoubaoPoolAccount | undefined {
     if (active !== undefined) return active.account
     // 激活的账号已不在清单里（被删了），回退自动选号。
   }
-  return pickAccount(members, Date.now(), manualOrder)
+  return pickAccount(members, Date.now(), currentManualOrder())
 }
 
 /**
@@ -84,10 +85,28 @@ export function setActiveAccount(accountId: string | undefined): void {
 }
 
 /**
- * 设置手动顺序。传 undefined 清除。
+ * 设置手动顺序。传 undefined 或空数组表示清除。
+ *
+ * 同时写入磁盘：顺序是用户偏好，重启后必须还在（workbuddy 的
+ * `orderAccountIds` 就是持久化的）。写盘失败不影响本次会话的排序。
  */
 export function setManualOrder(accountIds: readonly string[] | undefined): void {
-  manualOrder = accountIds === undefined ? undefined : [...accountIds]
+  const next = accountIds === undefined ? undefined : [...accountIds]
+  manualOrder = next
+  writeManualOrder(next ?? [])
+}
+
+/**
+ * 当前生效的手动顺序。
+ *
+ * 内存里没有时从磁盘读 —— 这样重启后第一份 poolView 就能拿到用户排好的顺序，
+ * 而不是要等用户再拖一次。
+ */
+export function currentManualOrder(): string[] {
+  if (manualOrder !== undefined) return manualOrder
+  const saved = readManualOrder()
+  manualOrder = saved.length > 0 ? saved : undefined
+  return saved
 }
 
 /**
@@ -127,7 +146,7 @@ export function beginTurn(): void {
 export function nextCandidate(): DoubaoPoolAccount | undefined {
   const members = poolMembers()
   const now = Date.now()
-  const ranked = rankPool(members, now, manualOrder)
+  const ranked = rankPool(members, now, currentManualOrder())
   const candidate = ranked.find(row => (
     row.excludedBy === undefined && !triedInCurrentTurn.has(row.account.id)
   ))
@@ -169,7 +188,9 @@ export function forgetAccount(accountId: string): void {
 }
 
 /**
- * 重置全部运行时状态（测试 / 重载用）。
+ * 重置全部**内存**运行时状态（测试 / 重载用）。
+ *
+ * 不写盘：磁盘上的手动顺序是用户偏好，重载插件不该顺手把它清掉。
  */
 export function resetPoolRuntime(): void {
   activeAccountId = undefined

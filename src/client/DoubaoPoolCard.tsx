@@ -120,6 +120,31 @@ export function DoubaoPoolCard(): ReactElement | null {
   const current = view?.accounts.find(a => a.active)
   const autoMode = view?.activeAccountId === null
 
+  /**
+   * 拖拽排序状态。
+   *
+   * `dragId` 是正在拖的账号；`overId` 是它悬停到哪一行（用于画插入指示线）。
+   * 放下时算出新顺序，POST `order`，宿主持久化（重启仍在）。
+   *
+   * 为什么用 HTML5 drag 而不是指针事件：账号行里有按钮，指针事件会和
+   * 点击抢事件；HTML5 drag 只在拖动手柄上触发，点击照常。
+   */
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [overId, setOverId] = useState<string | null>(null)
+
+  const commitOrder = useCallback((fromId: string, toId: string): void => {
+    const accounts = view?.accounts ?? []
+    const ids = accounts.map(a => a.id)
+    const fromIndex = ids.indexOf(fromId)
+    const toIndex = ids.indexOf(toId)
+    if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return
+    // 就地重排：把 fromId 插到 toIndex 处，其余顺延。
+    const next = [...ids]
+    next.splice(fromIndex, 1)
+    next.splice(toIndex, 0, fromId)
+    void act(() => postPool('order', { accountIds: next }))
+  }, [view, act])
+
   return (
     <div className="dbq-pool">
       {/* ---- 头部：标题 + 谁在服务 ---- */}
@@ -166,6 +191,7 @@ export function DoubaoPoolCard(): ReactElement | null {
       {view !== null && view.accounts.length > 0 && (
         <div className="dbq-pool-table">
           <div className="dbq-pool-thead">
+            <span className="dbq-pool-col-grip" aria-hidden="true" />
             <span className="dbq-pool-col-account">账号</span>
             <span className="dbq-pool-col-status">状态</span>
             <span className="dbq-pool-col-cool">冷却</span>
@@ -173,11 +199,46 @@ export function DoubaoPoolCard(): ReactElement | null {
           </div>
           {view.accounts.map(account => {
             const status = statusOf(account)
+            const dragging = dragId === account.id
+            const dropTarget = overId === account.id && dragId !== null && dragId !== account.id
             return (
               <div
                 key={account.id}
-                className={`dbq-pool-row${account.active ? ' dbq-pool-row-current' : ''}`}
+                className={
+                  `dbq-pool-row${account.active ? ' dbq-pool-row-current' : ''}`
+                  + (dragging ? ' dbq-pool-row-dragging' : '')
+                  + (dropTarget ? ' dbq-pool-row-drop' : '')
+                }
+                onDragOver={event => {
+                  if (dragId === null) return
+                  event.preventDefault()
+                  if (overId !== account.id) setOverId(account.id)
+                }}
+                onDragLeave={() => {
+                  if (overId === account.id) setOverId(null)
+                }}
+                onDrop={event => {
+                  event.preventDefault()
+                  if (dragId !== null) commitOrder(dragId, account.id)
+                  setDragId(null)
+                  setOverId(null)
+                }}
               >
+                {/* 拖拽手柄：只有这里 draggable，避免和行内按钮抢事件 */}
+                <span
+                  className="dbq-pool-col-grip"
+                  draggable
+                  title="拖动调整账号优先级（决定自动选号时的先后）"
+                  onDragStart={event => {
+                    setDragId(account.id)
+                    event.dataTransfer.effectAllowed = 'move'
+                    // Firefox 要求设置数据才会启动拖拽
+                    event.dataTransfer.setData('text/plain', account.id)
+                  }}
+                  onDragEnd={() => { setDragId(null); setOverId(null) }}
+                >
+                  ⋮⋮
+                </span>
                 <span className="dbq-pool-col-account">
                   <span className="dbq-pool-account-name">{account.accountName}</span>
                   {account.default && <span className="dbq-pool-tag">默认</span>}
