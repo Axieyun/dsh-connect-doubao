@@ -57,6 +57,15 @@ export const DOUBAO_STATS_PATH = '/plugins/dsh-connect-doubao-pro/stats'
 /** Route serving the account pool (list / select / add / remove / failover). */
 export const DOUBAO_POOL_PATH = '/plugins/dsh-connect-doubao-pro/pool'
 
+/**
+ * Route serving per-account credit balances for the composer readout panel.
+ *
+ * 与 `DOUBAO_QUOTA_PATH` 的区别：那个读「当前账号」的 5 分钟缓存；这个按账号
+ * 逐个读，供输入框读数面板的表格用。刻意**只在面板打开时**被调用 ——
+ * 每账号一次上游请求，没人看着的表格不该付这个钱（workbuddy 的原始设计）。
+ */
+export const DOUBAO_CREDITS_PATH = '/plugins/dsh-connect-doubao-pro/credits'
+
 /** Hostnames an inbound browser request may come from. */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
@@ -953,6 +962,88 @@ export function registerDoubaoPoolRoute(
         }
         json(res, 200, poolView())
         deps.onChanged?.()
+      } catch (error: unknown) {
+        json(res, 500, { ok: false, error: safeMessage(error) })
+      }
+    },
+  })
+}
+
+/**
+ * 一个账号的余额读数。
+ *
+ * `available` 为 null 表示「读不到」，卡片必须显示 `—` 而不是 `0` ——
+ * 上游在拿不到数额时恰好会省略该字段，把它渲染成 0 就是在编造一个
+ * 关于账号的错误结论（workbuddy 的原话：那一行会显示 `—`，绝不是 `0`）。
+ */
+export interface DoubaoAccountCreditView {
+  accountId: string
+  accountName: string
+  active: boolean
+  /** 剩余额度合计；null = 读不到。 */
+  available: number | null
+  /** 套餐名，读不到时 null。 */
+  plan: string | null
+  /** 是否已用尽。 */
+  exhausted: boolean
+  /** 读失败的原因（已截断），成功时 null。 */
+  error: string | null
+}
+
+export interface DoubaoCreditsView {
+  accounts: DoubaoAccountCreditView[]
+  fetchedAt: number
+}
+
+/**
+ * Per-account credit balances for the composer readout panel.
+ *
+ * 只在面板打开时调用：每个账号一次上游只读请求。并发发出（互不依赖），
+ * 任一账号失败只让那一行显示 `—`，不影响其余行。
+ */
+export function registerDoubaoCreditsRoute(
+  ctx: { webServer: WebServerLike },
+): () => void {
+  return ctx.webServer.register({
+    kind: 'exact',
+    path: DOUBAO_CREDITS_PATH,
+    handler: async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        json(res, 405, { error: 'method not allowed' })
+        return
+      }
+      // POST = 强制刷新（绕过每账号缓存）；GET 读缓存。
+      if (!guard(req, res, { write: req.method === 'POST' })) return
+      const force = req.method === 'POST'
+      try {
+        const active = currentAccount()
+        const roster = applyManualOrder(readAccountRoster(), currentManualOrder())
+        const accounts = await Promise.all(roster.map(async (account): Promise<DoubaoAccountCreditView> => {
+          const credentials = loadDoubaoCredentials({ accountId: account.id, force })
+          const quota = await fetchQuota(
+            credentials.ok
+              ? { credentials, ...(force ? { force: true } : {}) }
+              : (force ? { force: true } : {}),
+          )
+          let total = 0
+          let anyAmount = false
+          for (const window of quota.windows) {
+            if (window.usedAmount === undefined || window.totalAmount === undefined) continue
+            anyAmount = true
+            total += Math.max(0, window.totalAmount - window.usedAmount)
+          }
+          return {
+            accountId: account.id,
+            accountName: account.accountName,
+            active: active?.id === account.id,
+            // 没有任何窗口报数额时给 null，不给 0。
+            available: anyAmount ? total : null,
+            plan: quota.plan ?? null,
+            exhausted: quota.exhausted,
+            error: quota.error === undefined ? null : quota.error.slice(0, 200),
+          }
+        }))
+        json(res, 200, { accounts, fetchedAt: Date.now() } satisfies DoubaoCreditsView)
       } catch (error: unknown) {
         json(res, 500, { ok: false, error: safeMessage(error) })
       }

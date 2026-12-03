@@ -36,6 +36,7 @@ vi.mock('react-dom', () => ({
 }))
 
 import { DOUBAO_CATALOG_PATH, type DoubaoCatalogView } from '../src/client/contract.ts'
+import { DoubaoComposerCreditsGate } from '../src/client/ComposerCreditsGate.tsx'
 import {
   findCatalogModelEntry,
   isDoubaoProviderId,
@@ -357,9 +358,11 @@ describe('client apply(ctx) slot registrations', () => {
     expect(typeof labelInjected.t).toBe('function')
     expect(typeof labelInjected.resolveText).toBe('function')
 
+    // 输入框右下角现在是**账号余额读数**（对标 workbuddy 的 ComposerCredits），
+    // 不再是倍率小标签。id 与 order 跟着改：order 4 = 紧贴模型选择器。
     const rateCtrlReg = registrations.find((r) => r.options.name === 'conversation.input.right')
-    expect(rateCtrlReg?.options.id).toBe('doubao-rate-pro')
-    expect(rateCtrlReg?.options.order).toBe(90)
-    expect(rateCtrlReg?.component).toBe(DoubaoComposerRateControl)
+    expect(rateCtrlReg?.options.id).toBe('doubao-credits-pro')
+    expect(rateCtrlReg?.options.order).toBe(4)
+    expect(rateCtrlReg?.component).toBe(DoubaoComposerCreditsGate)
   })
 })

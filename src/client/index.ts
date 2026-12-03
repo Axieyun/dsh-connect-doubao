@@ -24,6 +24,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { DoubaoQuotaCard } from './DoubaoQuotaCard.tsx'
 import type { DoubaoCardInjected } from './DoubaoQuotaCard.tsx'
+import { DoubaoComposerCreditsGate } from './ComposerCreditsGate.tsx'
 import {
   DoubaoComposerRateControl,
   DoubaoModelOptionLabel,
@@ -231,7 +232,19 @@ export function apply(ctx: DoubaoClientContext): void {
       }
     }
 
-    const registerComposerRateControl = (): void => {
+    /**
+     * 输入框读数（`conversation.input.right`，紧挨模型选择器之前）。
+     *
+     * 照 workbuddy 的形态：裸读数目 + 点击弹出账号表格面板。用 `input.right`
+     * 而不是 `input.left`（参考项目 issue #71 的记录）：host 把 `input.right`
+     * 渲染在模型选择器**之前**，而 `input.left` 落在权限选择器旁边 8px 处 ——
+     * 两者都可点，伸手点「完全权限」会落到读数上把面板打开。读数是展示，
+     * 不是动作，放在模型选择器旁边就不会和用户真正想点的控件抢。
+     *
+     * `order: 4` 与 workbuddy 一致（贴着模型选择器）；旧版 doubao 用的是 90，
+     * 两者并存时不会重叠。
+     */
+    const registerComposerCredits = (): void => {
       try {
         ctx.slots.inject('conversation.input.right' as never, () => (ctx.slots as unknown as {
           register(
@@ -239,23 +252,25 @@ export function apply(ctx: DoubaoClientContext): void {
               name: string
               id: string
               order: number
-              inject: () => Pick<ComposerRightSlotProps, 't'>
+              inject: () => Pick<ComposerRightSlotProps, 'useProjection' | 't'>
             },
             component: unknown,
           ): () => void
         }).register({
           name: 'conversation.input.right',
-          id: 'doubao-rate-pro',
-          order: 90,
+          id: 'doubao-credits-pro',
+          order: 4,
+          // `useProjection` 是 slot 通过 props 送进来的，不是这里的闭包变量 ——
+          // 所以 inject 只给 `t`，gate 自己从 props 读 `useProjection`。
           inject: () => ({ t }),
-        }, DoubaoComposerRateControl))
+        }, DoubaoComposerCreditsGate))
       } catch (error: unknown) {
         console.error('[dsh-connect-doubao] conversation.input.right failed to register:', error)
       }
     }
 
     registerModelRateLabel()
-    registerComposerRateControl()
+    registerComposerCredits()
   } catch (error: unknown) {
     // Degrade silently on the page; developers see the cause in the console.
     console.error('[dsh-connect-doubao] client card failed to load (host provider unaffected):', error)

@@ -379,6 +379,26 @@ export function formatCompactTokens(value: number): string {
 /** Host route serving the account pool (list / select / add / remove). */
 export const DOUBAO_POOL_PATH = '/plugins/dsh-connect-doubao-pro/pool'
 
+/** Host route serving per-account credit balances for the composer readout. */
+export const DOUBAO_CREDITS_PATH = '/plugins/dsh-connect-doubao-pro/credits'
+
+/** One account's balance as the composer readout sees it. */
+export interface DoubaoAccountCreditView {
+  accountId: string
+  accountName: string
+  active: boolean
+  /** 剩余额度合计；null = 读不到（必须显示 `—`，不能显示 0）。 */
+  available: number | null
+  plan: string | null
+  exhausted: boolean
+  error: string | null
+}
+
+export interface DoubaoCreditsView {
+  accounts: DoubaoAccountCreditView[]
+  fetchedAt: number
+}
+
 /** One pool account as the card sees it. No credential of any kind. */
 export interface DoubaoPoolAccountView {
   id: string

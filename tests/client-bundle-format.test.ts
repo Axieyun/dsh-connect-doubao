@@ -41,6 +41,40 @@ function bundle(): string | undefined {
   return readFileSync(CLIENT_JS, 'utf8')
 }
 
+/**
+ * Strip `/* *\/` and `//` comments from a built bundle before content assertions.
+ *
+ * 为什么需要：本插件的客户端源码里有一段**解释历史事故的注释**，其中提到了
+ * 字面字符串 `process.env.NODE_ENV`（那段事故的名字）。tsdown 保留注释，于是
+ * 「bundle 里不得出现 process.env.NODE_ENV」这条断言会命中我们自己的解释文字，
+ * 而不是内联的 react-dom —— 实测误报过一次。先剥注释再断言，才是这条规则
+ * 真正想表达的意思：**内联的代码**里不许有它。
+ */
+function stripCommentsFromBundle(code: string): string {
+  let out = ''
+  let i = 0
+  let inS = false
+  let inD = false
+  let inT = false
+  let inRegex = false
+  while (i < code.length) {
+    const ch = code[i]!
+    const nx = code[i + 1]
+    if (!inS && !inD && !inT && !inRegex) {
+      if (ch === '/' && nx === '/') { i = code.indexOf('\n', i); if (i === -1) break; continue }
+      if (ch === '/' && nx === '*') { const c = code.indexOf('*/', i + 2); i = c === -1 ? code.length : c + 2; continue }
+    }
+    if (ch === '/' && !inS && !inD && !inT && !inRegex) inRegex = true
+    else if (inRegex && ch === '\n') inRegex = false
+    if (ch === "'" && !inD && !inT) inS = !inS
+    else if (ch === '"' && !inS && !inT) inD = !inD
+    else if (ch === '`' && !inS && !inD) inT = !inT
+    out += ch
+    i += 1
+  }
+  return out
+}
+
 /** Parse CLIENT_EXTERNALS out of tsdown.config.ts (comments stripped first). */
 function clientExternals(): string[] {
   const source = readFileSync(TSDOWN_CONFIG, 'utf8')
@@ -142,7 +176,9 @@ describe('the client bundle can actually load in the desktop shell', () => {
     // Inlined react-dom would carry `process.env.NODE_ENV`; require() means the
     // shell supplied it.
     expect(source).toMatch(/require\(["']react["']\)/)
-    expect(source).not.toContain('process.env.NODE_ENV')
+    // 注释里提到 `process.env.NODE_ENV` 是说明文字（记录这起事故），不是内联
+    // 代码。不剥注释就会把自己写的解释当成违规 —— 这是实际误报过的一次。
+    expect(stripCommentsFromBundle(source)).not.toContain('process.env.NODE_ENV')
   })
 
   it('never emits a require for a module the shell does not register', () => {

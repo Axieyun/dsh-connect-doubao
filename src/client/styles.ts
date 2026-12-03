@@ -514,4 +514,101 @@ export const DOUBAO_CARD_CSS = `
   .dbq-veil-spinner { animation: none; }
   .dbq-veil-spinner-arc { animation: none; stroke-dasharray: 18 150; stroke-dashoffset: -3; }
 }
+
+/* ---- 输入框读数 + 账号余额面板（对标 workbuddy 的 ComposerCredits）---- */
+.dbq-credits { display: inline-flex; align-items: center; }
+.dbq-credits-anchor { position: relative; display: inline-flex; }
+
+/* 裸读数：可点，但没有边框/背景 —— 它是一个读数，不是按钮 */
+.dbq-credits-readout {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border: 0; border-radius: 5px; cursor: pointer;
+  font-size: 11.5px; line-height: 16px; white-space: nowrap;
+  color: var(--dsw-alias-label-secondary, #9aa0a6);
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  transition: background .12s, color .12s;
+}
+.dbq-credits-readout:hover {
+  color: var(--dsw-alias-label-primary, #e8eaed);
+  background: var(--dsw-alias-bg-hover, rgba(255, 255, 255, .07));
+}
+.dbq-credits-readout[aria-expanded="true"] {
+  color: var(--dsw-alias-label-primary, #e8eaed);
+  background: var(--dsw-alias-bg-hover, rgba(255, 255, 255, .07));
+}
+
+/* 面板：position:fixed，坐标由 useAnchoredPosition 给 */
+.dbq-credits-panel {
+  position: fixed; z-index: 70; min-width: 260px; max-width: min(360px, 86vw);
+  padding: 10px; border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2, #2a2f38);
+  background: var(--dsw-alias-bg-elevated, #1b1f26);
+  box-shadow: 0 16px 36px -16px rgba(0, 0, 0, .85);
+}
+.dbq-credits-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 8px;
+}
+.dbq-credits-panel-title {
+  font-size: 12px; font-weight: 600;
+  color: var(--dsw-alias-label-primary, #e8eaed);
+}
+.dbq-credits-refresh {
+  font-size: 11px; padding: 2px 8px; border-radius: 5px; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2, #3a3f47);
+  background: var(--dsw-alias-bg-base, #20242b);
+  color: var(--dsw-alias-label-secondary, #c6c9d0);
+}
+.dbq-credits-refresh:hover:not(:disabled) { border-color: #4a9eff; }
+.dbq-credits-refresh:disabled { opacity: .45; cursor: not-allowed; }
+
+.dbq-credits-empty {
+  padding: 10px 4px; font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, #9aa0a6); text-align: center;
+}
+
+/* 账号表格：一行一个账号，点行即切换 */
+.dbq-credits-table { display: flex; flex-direction: column; gap: 2px; }
+.dbq-credits-thead, .dbq-credits-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 68px 48px;
+  align-items: center; column-gap: 8px;
+}
+.dbq-credits-thead {
+  padding: 2px 8px; font-size: 10.5px; font-weight: 600;
+  color: var(--dsw-alias-label-tertiary, #8b919b);
+  border-bottom: 1px solid var(--dsw-alias-border-l4, #262b33);
+  margin-bottom: 2px;
+}
+.dbq-credits-thead > span:nth-child(2) { text-align: right; }
+.dbq-credits-row {
+  padding: 6px 8px; border: 0; border-radius: 6px; cursor: pointer;
+  background: transparent; text-align: left; width: 100%;
+  transition: background .12s;
+}
+.dbq-credits-row:hover:not(:disabled) {
+  background: var(--dsw-alias-bg-hover, rgba(255, 255, 255, .06));
+}
+.dbq-credits-row-current {
+  background: rgba(86, 134, 254, .1);
+  box-shadow: inset 2px 0 0 0 #4a9eff;
+  cursor: default;
+}
+.dbq-credits-name {
+  font-size: 11.5px; color: var(--dsw-alias-label-primary, #e8eaed);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dbq-credits-amount {
+  font-size: 11.5px; text-align: right;
+  color: var(--dsw-alias-label-primary, #e8eaed);
+  font-variant-numeric: tabular-nums;
+}
+.dbq-credits-state {
+  font-size: 10px; text-align: right;
+  color: var(--dsw-alias-label-tertiary, #8b919b);
+}
+.dbq-credits-error {
+  margin-top: 6px; font-size: 11px;
+  color: var(--dsw-alias-state-error-primary, #ff8a80);
+}
 `

@@ -25,6 +25,7 @@ import {
   registerDoubaoAuthRoute,
   registerDoubaoStatsRoute,
   registerDoubaoPoolRoute,
+  registerDoubaoCreditsRoute,
 } from './doubao-status.ts'
 import { DoubaoStatsTracker } from './doubao-stats.ts'
 import { setProfileOverride } from './doubao-profile.ts'
@@ -484,6 +485,7 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
           reset: () => { shim?.resetStats(); if (shim === undefined) stats.reset() },
         })
         const disposePool = registerDoubaoPoolRoute(webCtx)
+        const disposeCredits = registerDoubaoCreditsRoute(webCtx)
         ctx.effect(() => () => {
           disposeQuota()
           disposeCatalog()
@@ -491,6 +493,7 @@ export function apply(ctx: DoubaoPluginContext, config: DoubaoSettings = { enabl
           disposeAuth()
           disposeStats()
           disposePool()
+          disposeCredits()
         })
       } catch (error: unknown) {
         ctx.logger.error('dsh-connect-doubao: web route registration failed', error)
